@@ -435,3 +435,7 @@ FodyWeavers.xsd
 # Per-developer local overrides (real local DB creds, API key, model paths) - never committed.
 # appsettings.json holds the same keys with blank placeholder values instead.
 appsettings.Development.json
+
+# Personal files
+resume*.tex
+resume*.pdf
