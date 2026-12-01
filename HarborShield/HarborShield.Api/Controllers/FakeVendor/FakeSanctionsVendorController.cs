@@ -3,12 +3,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace HarborShield.Api.Controllers.FakeVendor;
 
-/// <summary>
-/// Stands in for a real external sanctions/ownership screening vendor so
-/// SanctionsScreeningClient's retry/circuit-breaker/timeout pipeline has something realistic
-/// to talk to locally (including simulated outages). Point SanctionsVendor:BaseUrl at a real
-/// vendor in production instead of this controller.
-/// </summary>
 [ApiController]
 [Route("api/fake-vendor/sanctions-screening")]
 public class FakeSanctionsVendorController : ControllerBase

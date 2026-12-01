@@ -1,64 +1,40 @@
-using HarborShield.Application.Common.Interfaces;
+using HarborShield.Application.RiskCases;
 using HarborShield.Application.RiskCases.Copilot;
 using HarborShield.Domain.Copilot;
-using Microsoft.EntityFrameworkCore;
+using HarborShield.Infrastructure.Messaging;
+using HarborShield.Infrastructure.Persistence;
+using HarborShield.Infrastructure.Persistence.Queues;
+using HarborShield.Worker.Processing;
 using Pgvector;
 
 namespace HarborShield.Worker;
 
-/// <summary>
-/// Pre-computes embeddings for risk cases as they're created, so RiskCopilot's similarity
-/// search has something to compare against without waiting on the explain request itself.
-/// </summary>
-public class RiskCaseEmbeddingWorker(
+public sealed class RiskCaseEmbeddingWorker(
     IServiceScopeFactory scopeFactory,
-    ILogger<RiskCaseEmbeddingWorker> logger) : BackgroundService
+    WorkSignal signal,
+    ILogger<RiskCaseEmbeddingWorker> logger) : QueueWorker(scopeFactory, signal, logger)
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(20);
     private const int BatchSize = 10;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override string Channel => WorkChannels.RiskCases;
+
+    protected override async Task<int> ProcessBatchAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        var db = services.GetRequiredService<HarborShieldDbContext>();
+        var embeddings = services.GetRequiredService<IEmbeddingService>();
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        var claimed = await db.ClaimUnembeddedRiskCasesAsync(BatchSize, cancellationToken);
+        foreach (var riskCase in claimed)
         {
-            try
-            {
-                await EmbedUnembeddedRiskCasesAsync(stoppingToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error while computing risk case embeddings.");
-            }
-
-            await Task.Delay(PollInterval, stoppingToken);
-        }
-    }
-
-    private async Task EmbedUnembeddedRiskCasesAsync(CancellationToken cancellationToken)
-    {
-        using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
-        var embeddingService = scope.ServiceProvider.GetRequiredService<IEmbeddingService>();
-
-        var embeddedIds = db.RiskCaseEmbeddings.Select(e => e.RiskCaseId);
-
-        var unembedded = await db.RiskCases
-            .Where(r => !embeddedIds.Contains(r.Id))
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
-        if (unembedded.Count == 0)
-            return;
-
-        foreach (var riskCase in unembedded)
-        {
-            var text = $"{riskCase.CaseType} (severity {riskCase.Severity}, score {riskCase.RiskScore}): {string.Join("; ", riskCase.Reasons)}";
-            var floats = await embeddingService.EmbedAsync(text, cancellationToken);
-
-            db.RiskCaseEmbeddings.Add(RiskCaseEmbedding.Create(riskCase.Id, new Vector(floats)));
-            logger.LogInformation("Computed embedding for risk case {RiskCaseId}", riskCase.Id);
+            var vector = await embeddings.EmbedAsync(RiskCaseText.ForEmbedding(riskCase), cancellationToken);
+            db.RiskCaseEmbeddings.Add(RiskCaseEmbedding.Create(riskCase.Id, new Vector(vector)));
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return claimed.Count;
     }
 }

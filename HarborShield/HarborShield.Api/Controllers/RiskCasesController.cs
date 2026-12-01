@@ -5,6 +5,7 @@ using HarborShield.Application.RiskCases.Queries.GetRiskCaseById;
 using HarborShield.Application.RiskCases.Queries.ListRiskCases;
 using HarborShield.Contracts.RiskCases;
 using HarborShield.Domain.RiskCases;
+using HarborShield.Api.Idempotency;
 using Mediator;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -36,11 +37,8 @@ public class RiskCasesController(IMediator mediator) : ControllerBase
         return Ok(result);
     }
 
-    /// <remarks>
-    /// Normally risk cases are created by the anomaly-detection worker. This endpoint exists
-    /// so the flow can be demoed/tested before the worker is wired up.
-    /// </remarks>
     [HttpPost]
+    [Idempotent]
     [ProducesResponseType<RiskCaseResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<RiskCaseResponse>> Create(
         [FromBody] CreateRiskCaseCommand command,
@@ -61,11 +59,6 @@ public class RiskCasesController(IMediator mediator) : ControllerBase
         return Ok(result);
     }
 
-    /// <remarks>
-    /// Runs entirely on local models (LLamaSharp + a GGUF model on disk) - no external API
-    /// calls, no API keys. First call for a given process can be slow (loads model weights
-    /// into memory); subsequent calls reuse the already-loaded weights.
-    /// </remarks>
     [HttpGet("{riskCaseId:guid}/explain")]
     [ProducesResponseType<string>(StatusCodes.Status200OK)]
     public async Task<ActionResult<string>> Explain(Guid riskCaseId, CancellationToken cancellationToken)

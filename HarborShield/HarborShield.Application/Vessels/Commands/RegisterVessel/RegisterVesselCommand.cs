@@ -3,4 +3,4 @@ using Mediator;
 
 namespace HarborShield.Application.Vessels.Commands.RegisterVessel;
 
-public record RegisterVesselCommand(string ImoNumber, string Name, string FlagCountry) : IRequest<VesselResponse>;
+public record RegisterVesselCommand(string ImoNumber, string Name, string FlagCountry, string? DeclaredType = null, int? Mmsi = null) : IRequest<VesselResponse>;

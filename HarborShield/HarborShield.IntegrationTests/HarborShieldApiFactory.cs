@@ -9,12 +9,6 @@ using WireMock.Server;
 
 namespace HarborShield.IntegrationTests;
 
-/// <summary>
-/// Spins up a real Postgres (our custom PostGIS+pgvector image, so migrations succeed exactly
-/// as they do locally) and a WireMock server standing in for the sanctions vendor. RiskCopilot
-/// model paths are left unset - no test in this project calls the /explain endpoint, so the
-/// (Lazy) model weights are never actually loaded.
-/// </summary>
 public class HarborShieldApiFactory : WebApplicationFactory<Api.Program>, IAsyncLifetime
 {
     public const string TestApiKey = "test-api-key-for-integration-tests";
@@ -27,7 +21,6 @@ public class HarborShieldApiFactory : WebApplicationFactory<Api.Program>, IAsync
 
     public WireMockServer SanctionsVendorMock { get; private set; } = null!;
 
-    /// <summary>An HttpClient pre-configured with the test API key, for calling the protected endpoints.</summary>
     public HttpClient CreateAuthenticatedClient()
     {
         var client = CreateClient();

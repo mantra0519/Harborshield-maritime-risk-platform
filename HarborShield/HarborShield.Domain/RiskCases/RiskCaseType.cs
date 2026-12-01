@@ -6,5 +6,7 @@ public enum RiskCaseType
     RestrictedZoneEntry,
     TrackingGap,
     SanctionsMatch,
-    CargoAnomaly
+    CargoAnomaly,
+    BehaviouralAnomaly,
+    IdentityMismatch
 }

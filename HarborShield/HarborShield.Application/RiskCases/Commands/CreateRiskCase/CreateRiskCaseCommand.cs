@@ -9,4 +9,6 @@ public record CreateRiskCaseCommand(
     RiskCaseType CaseType,
     RiskSeverity Severity,
     int RiskScore,
-    List<string> Reasons) : IRequest<RiskCaseResponse>;
+    List<string> Reasons,
+    DetectionSource Source = DetectionSource.Analyst,
+    string? ModelVersion = null) : IRequest<RiskCaseResponse>;

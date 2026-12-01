@@ -6,6 +6,8 @@ public class Vessel
     public string ImoNumber { get; private set; } = default!;
     public string Name { get; private set; } = default!;
     public string FlagCountry { get; private set; } = default!;
+    public string? DeclaredType { get; private set; }
+    public int? Mmsi { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? ScreenedAt { get; private set; }
 
@@ -13,7 +15,7 @@ public class Vessel
     {
     }
 
-    public static Vessel Create(string imoNumber, string name, string flagCountry)
+    public static Vessel Create(string imoNumber, string name, string flagCountry, string? declaredType = null, int? mmsi = null)
     {
         if (string.IsNullOrWhiteSpace(imoNumber))
             throw new ArgumentException("IMO number is required.", nameof(imoNumber));
@@ -28,6 +30,8 @@ public class Vessel
             ImoNumber = imoNumber,
             Name = name,
             FlagCountry = flagCountry,
+            DeclaredType = declaredType,
+            Mmsi = mmsi,
             CreatedAt = DateTimeOffset.UtcNow
         };
     }

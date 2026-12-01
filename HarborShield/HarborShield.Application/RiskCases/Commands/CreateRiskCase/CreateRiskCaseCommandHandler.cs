@@ -24,7 +24,9 @@ public class CreateRiskCaseCommandHandler(IApplicationDbContext db, WebhookDeliv
             request.CaseType,
             request.Severity,
             request.RiskScore,
-            request.Reasons);
+            request.Reasons,
+            request.Source,
+            request.ModelVersion);
 
         db.RiskCases.Add(riskCase);
 

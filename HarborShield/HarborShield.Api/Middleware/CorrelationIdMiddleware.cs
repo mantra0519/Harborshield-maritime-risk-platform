@@ -2,11 +2,6 @@ using Serilog.Context;
 
 namespace HarborShield.Api.Middleware;
 
-/// <summary>
-/// Reads (or generates) a correlation id for every request, echoes it back in the response
-/// header, and pushes it into every log line written while handling that request - so one
-/// customer-reported issue can be traced across all the logs it touched.
-/// </summary>
 public class CorrelationIdMiddleware(RequestDelegate next)
 {
     public const string HeaderName = "X-Correlation-Id";

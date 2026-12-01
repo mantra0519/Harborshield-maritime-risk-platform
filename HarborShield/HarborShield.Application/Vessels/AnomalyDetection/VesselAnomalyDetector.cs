@@ -5,10 +5,6 @@ using HarborShield.Domain.Zones;
 
 namespace HarborShield.Application.Vessels.AnomalyDetection;
 
-/// <summary>
-/// Pure rule-based checks. No I/O - callers load the current/previous position and active
-/// zones, and this just decides what (if anything) looks wrong.
-/// </summary>
 public class VesselAnomalyDetector
 {
     public IReadOnlyList<DetectedAnomaly> Detect(

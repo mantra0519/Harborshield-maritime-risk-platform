@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 
 namespace HarborShield.Api.Authentication;
@@ -16,25 +15,36 @@ public class ApiKeyAuthenticationHandler(
 {
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!Request.Headers.TryGetValue(ApiKeyAuthenticationOptions.HeaderName, out var providedKey))
-            return Task.FromResult(AuthenticateResult.Fail($"Missing '{ApiKeyAuthenticationOptions.HeaderName}' header."));
+        if (!Request.Headers.TryGetValue(ApiKeyAuthenticationOptions.HeaderName, out var provided) || string.IsNullOrEmpty(provided))
+            return Task.FromResult(AuthenticateResult.NoResult());
 
-        var expectedKey = configuration["Auth:ApiKey"];
-        if (string.IsNullOrEmpty(expectedKey))
-            return Task.FromResult(AuthenticateResult.Fail("Server API key is not configured."));
+        var providedHash = SHA256.HashData(Encoding.UTF8.GetBytes(provided.ToString()));
 
-        var providedBytes = Encoding.UTF8.GetBytes(providedKey.ToString());
-        var expectedBytes = Encoding.UTF8.GetBytes(expectedKey);
+        foreach (var (clientId, key) in ConfiguredClients())
+        {
+            var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+            if (!CryptographicOperations.FixedTimeEquals(providedHash, expectedHash))
+                continue;
 
-        var isValid = providedBytes.Length == expectedBytes.Length
-            && CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
+            var identity = new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, clientId), new Claim(ClaimTypes.Name, clientId)],
+                Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
 
-        if (!isValid)
-            return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+        return Task.FromResult(AuthenticateResult.Fail("Invalid API key."));
+    }
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "ApiKeyClient")], Scheme.Name);
-        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name);
+    private IEnumerable<(string ClientId, string Key)> ConfiguredClients()
+    {
+        foreach (var client in configuration.GetSection("Auth:Clients").GetChildren())
+        {
+            if (!string.IsNullOrWhiteSpace(client.Value))
+                yield return (client.Key, client.Value);
+        }
 
-        return Task.FromResult(AuthenticateResult.Success(ticket));
+        var legacy = configuration["Auth:ApiKey"];
+        if (!string.IsNullOrWhiteSpace(legacy))
+            yield return ("default", legacy);
     }
 }

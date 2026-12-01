@@ -5,12 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HarborShield.Application.Webhooks;
 
-/// <summary>
-/// Adds pending WebhookDelivery rows for every endpoint subscribed to the given event type.
-/// Doesn't call SaveChangesAsync itself - the caller's existing save covers it, so the risk
-/// case (or its resolution) and its outgoing webhook jobs commit atomically.
-/// </summary>
-public class WebhookDeliveryEnqueuer(IApplicationDbContext db)
+public class WebhookDeliveryEnqueuer(IApplicationDbContext db, TimeProvider clock)
 {
     public async Task EnqueueAsync(string eventType, object payload, CancellationToken cancellationToken)
     {
@@ -26,7 +21,7 @@ public class WebhookDeliveryEnqueuer(IApplicationDbContext db)
 
         foreach (var endpoint in subscribed)
         {
-            db.WebhookDeliveries.Add(WebhookDelivery.Create(endpoint.Id, eventType, payloadJson));
+            db.WebhookDeliveries.Add(WebhookDelivery.Create(endpoint.Id, eventType, payloadJson, clock.GetUtcNow()));
         }
     }
 }

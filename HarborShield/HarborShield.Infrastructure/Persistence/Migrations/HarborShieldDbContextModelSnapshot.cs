@@ -102,7 +102,15 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Key")
@@ -110,21 +118,37 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<string>("Path")
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
 
-                    b.Property<string>("ResponseBody")
+                    b.Property<string>("RequestHash")
                         .IsRequired()
-                        .HasColumnType("jsonb");
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
-                    b.Property<int>("ResponseStatusCode")
+                    b.Property<string>("ResponseBody")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ResponseStatusCode")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Key", "Path")
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("ClientId", "Key")
                         .IsUnique();
 
                     b.ToTable("idempotency_records", (string)null);
@@ -150,6 +174,10 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ExplanationCachedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ModelVersion")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.PrimitiveCollection<List<string>>("Reasons")
                         .IsRequired()
                         .HasColumnType("text[]");
@@ -168,6 +196,11 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -178,9 +211,9 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Status");
-
                     b.HasIndex("VesselId");
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("risk_cases", (string)null);
                 });
@@ -194,6 +227,10 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DeclaredType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("FlagCountry")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -203,6 +240,9 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<int?>("Mmsi")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -216,6 +256,10 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ImoNumber")
                         .IsUnique();
+
+                    b.HasIndex("Mmsi")
+                        .IsUnique()
+                        .HasFilter("\"Mmsi\" IS NOT NULL");
 
                     b.ToTable("vessels", (string)null);
                 });
@@ -271,6 +315,9 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DeadLetteredAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("DeliveredAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -280,7 +327,11 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(100)");
 
                     b.Property<string>("LastError")
-                        .HasColumnType("text");
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("PayloadJson")
                         .IsRequired()
@@ -295,6 +346,10 @@ namespace HarborShield.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("NextAttemptAt")
+                        .HasDatabaseName("IX_webhook_deliveries_due")
+                        .HasFilter("\"Status\" = 'Pending'");
 
                     b.HasIndex("Status");
 

@@ -11,4 +11,6 @@ public record RiskCaseResponse(
     DateTimeOffset CreatedAt,
     DateTimeOffset? ResolvedAt,
     string? ResolutionNotes,
-    string? CachedExplanation);
+    string? CachedExplanation,
+    string Source,
+    string? ModelVersion);

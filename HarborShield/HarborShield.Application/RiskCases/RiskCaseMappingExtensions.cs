@@ -16,5 +16,7 @@ public static class RiskCaseMappingExtensions
         riskCase.CreatedAt,
         riskCase.ResolvedAt,
         riskCase.ResolutionNotes,
-        riskCase.CachedExplanation);
+        riskCase.CachedExplanation,
+        riskCase.Source.ToString(),
+        riskCase.ModelVersion);
 }

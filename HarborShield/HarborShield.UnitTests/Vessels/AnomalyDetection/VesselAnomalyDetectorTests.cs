@@ -113,7 +113,6 @@ public class VesselAnomalyDetectorTests
     public void Detect_ImpliedSpeedFarExceedsReportedSpeed_ReturnsRouteDeviationAnomaly()
     {
         var baseline = DateTimeOffset.UtcNow;
-        // Roughly 650km apart (Red Sea to Gulf of Aden) in just 10 minutes at a reported 11 knots.
         var previous = Position(15.0, 40.0, speedKnots: 11, baseline);
         var current = Position(12.5, 45.5, speedKnots: 11, baseline.AddMinutes(10));
 
@@ -141,7 +140,6 @@ public class VesselAnomalyDetectorTests
     [Fact]
     public void Detect_TinyDistanceOverShortTime_DoesNotFalselyFlagRouteDeviation()
     {
-        // GPS jitter over a very small distance shouldn't trip the implied-speed check.
         var baseline = DateTimeOffset.UtcNow;
         var previous = Position(9.000000, -79.600000, speedKnots: 10, baseline);
         var current = Position(9.000050, -79.600050, speedKnots: 10, baseline.AddSeconds(30));

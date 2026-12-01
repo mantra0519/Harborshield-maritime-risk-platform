@@ -5,12 +5,6 @@ using Microsoft.Extensions.Configuration;
 
 namespace HarborShield.RiskCopilot;
 
-/// <summary>
-/// Loads the local GGUF model weights once, lazily, on first use, and reuses them for every
-/// subsequent embedding/generation call. Loading weights from disk is the expensive part;
-/// creating a context/embedder from already-loaded weights is cheap, so this is registered
-/// as a singleton.
-/// </summary>
 public class ModelWeightsProvider
 {
     private readonly object _generationWeightsLock = new();
@@ -37,13 +31,6 @@ public class ModelWeightsProvider
     public Task<LLamaWeights> GetGenerationWeightsAsync() => _generationWeights.Value;
     public Task<LLamaWeights> GetEmbeddingWeightsAsync() => _embeddingWeights.Value;
 
-    /// <summary>
-    /// Frees the generation model's memory (~500MB+ depending on the model) if it was loaded.
-    /// Intended for hosts that only need generation briefly (e.g. Worker's one-time demo-data
-    /// seeding) and never again afterward - without this, the weights stay resident for the
-    /// rest of the process's life even though nothing keeps using them. Safe to call even if
-    /// generation was never used; a later call to GetGenerationWeightsAsync reloads from disk.
-    /// </summary>
     public async Task UnloadGenerationWeightsAsync()
     {
         Lazy<Task<LLamaWeights>> previous;

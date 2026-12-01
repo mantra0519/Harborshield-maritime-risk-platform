@@ -50,8 +50,6 @@ public class LlamaRiskCaseExplainer(
         if (existing is not null)
             return existing.Embedding;
 
-        // Not embedded yet (the background worker hasn't gotten to it) - compute on demand
-        // so Explain always works instead of failing on brand-new cases.
         var floats = await embeddingService.EmbedAsync(BuildCaseText(riskCase), cancellationToken);
         return new Vector(floats);
     }
@@ -85,9 +83,6 @@ public class LlamaRiskCaseExplainer(
             sb.AppendLine();
         }
 
-        // A final instruction right before the answer, restated in different words than the
-        // opening one - smaller models are more prone to just copying the case details back
-        // verbatim unless the "don't do that" instruction is the very last thing they read.
         sb.AppendLine(
             "Write only the explanation itself, in your own words - do not restate the fields " +
             "above, do not add labels or headers, and do not mention if similar cases were not found.");
@@ -109,15 +104,9 @@ public class LlamaRiskCaseExplainer(
         var inferenceParams = new InferenceParams
         {
             MaxTokens = 200,
-            // Deliberately does NOT include "<|assistant|>" - the model emits that as its very
-            // first token (a template artifact), so treating it as a stop condition would halt
-            // generation before any real content. CleanUpResponse strips it as a leading marker
-            // instead, and only treats it as a cutoff if it reappears later mid-response.
             AntiPrompts = ["User:", "System:", "<|user|>", "<|system|>", "<|end|>", "**Assistant"],
             SamplingPipeline = new DefaultSamplingPipeline
             {
-                // Bumped from 1.3 for Phi-3-mini - Qwen2.5-0.5B is more prone to looping into a
-                // near-duplicate second paragraph restating the same point.
                 RepeatPenalty = 1.4f
             }
         };
@@ -138,12 +127,6 @@ public class LlamaRiskCaseExplainer(
         return cleaned;
     }
 
-    /// <summary>
-    /// Belt-and-suspenders on top of AntiPrompts: small instruct models sometimes echo their
-    /// own role marker at the very start of the continuation, then loop rephrasing the same
-    /// answer under repeated "new turn" markers. Strip a leading marker if present, then cut
-    /// at the next one - that keeps the first real answer and discards everything after.
-    /// </summary>
     private static readonly string[] TurnMarkers =
         ["<|assistant|>", "<|user|>", "<|system|>", "<|end|>", "<|im_start|>", "<|im_end|>",
          "**Assistant", "Assistant:", "System:", "User:", "Human Investigator:", "Human investigator:",
@@ -173,8 +156,6 @@ public class LlamaRiskCaseExplainer(
 
         text = text[..cutIndex].Trim().TrimEnd('*').Trim();
 
-        // MaxTokens sometimes cuts off mid-ramble into a second, redundant attempt at the same
-        // answer, separated by a blank line or a "===" divider. Keep just the first paragraph.
         var firstParagraph = text
             .Split(["\n\n", "\n===", "\n---"], StringSplitOptions.None)
             .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));

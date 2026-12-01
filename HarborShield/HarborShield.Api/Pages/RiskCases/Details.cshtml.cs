@@ -33,8 +33,6 @@ public class DetailsModel(IMediator mediator) : PageModel
 
     public async Task<IActionResult> OnPostExplainAsync(Guid id, CancellationToken cancellationToken)
     {
-        // First call for an uncached case runs live local-LLM inference (can take 10-30s);
-        // the result is persisted by the handler, so every view after this one is instant.
         await mediator.Send(new ExplainRiskCaseQuery(id), cancellationToken);
         return RedirectToPage(new { id });
     }

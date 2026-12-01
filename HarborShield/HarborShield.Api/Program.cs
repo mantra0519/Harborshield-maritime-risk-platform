@@ -1,12 +1,13 @@
+using System.Security.Claims;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using HarborShield.Api.Authentication;
 using HarborShield.Api.ErrorHandling;
+using HarborShield.Api.Idempotency;
 using HarborShield.Api.Middleware;
 using HarborShield.Application;
 using HarborShield.Infrastructure;
 using HarborShield.RiskCopilot;
-using Microsoft.AspNetCore.RateLimiting;
 using Scalar.AspNetCore;
 using Serilog;
 
@@ -26,15 +27,9 @@ public class Program
             .WriteTo.Console(outputTemplate:
                 "[{Timestamp:HH:mm:ss} {Level:u3}] {CorrelationId} {SourceContext}: {Message:lj}{NewLine}{Exception}"));
 
-        // Add services to the container.
-
         builder.Services.AddControllers()
             .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-        // Minimal server-rendered dashboard (no auth, not rate-limited) so anyone with the
-        // deployed URL can see the system working without needing an API key or a Postman
-        // collection - the JSON API below remains the "real" auth-protected surface.
         builder.Services.AddRazorPages();
-        // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
         builder.Services.AddOpenApi(options => options.AddDocumentTransformer<ApiKeySecuritySchemeTransformer>());
 
         builder.Services.AddApplication();
@@ -48,20 +43,19 @@ public class Program
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-
-            // Partitioned by caller IP - the natural upgrade path once customers have their own
-            // API keys is to partition by key instead, so one customer's traffic can't affect
-            // another's. Only applied to the real customer-facing controllers (via
-            // [EnableRateLimiting("api")]) - not the fake-vendor/fake-customer test doubles,
-            // which are called frequently by our own background workers.
-            options.AddPolicy("api", httpContext => RateLimitPartition.GetFixedWindowLimiter(
-                partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                factory: _ => new FixedWindowRateLimiterOptions
+            options.AddPolicy("api", context => RateLimitPartition.GetTokenBucketLimiter(
+                context.User.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? $"ip:{context.Connection.RemoteIpAddress}",
+                _ => new TokenBucketRateLimiterOptions
                 {
-                    PermitLimit = 100,
-                    Window = TimeSpan.FromMinutes(1),
+                    TokenLimit = 120,
+                    TokensPerPeriod = 2,
+                    ReplenishmentPeriod = TimeSpan.FromSeconds(1),
                     QueueLimit = 0
                 }));
+            options.AddPolicy("dashboard", context => RateLimitPartition.GetFixedWindowLimiter(
+                $"ip:{context.Connection.RemoteIpAddress}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
         });
 
         builder.Services.AddProblemDetails();
@@ -70,30 +64,26 @@ public class Program
         var app = builder.Build();
 
         app.MapDefaultEndpoints();
-
-        // Configure the HTTP request pipeline.
-        if (app.Environment.IsDevelopment())
-        {
-            app.MapOpenApi();
-            app.MapScalarApiReference();
-        }
+        app.MapOpenApi();
+        app.MapScalarApiReference();
 
         app.UseExceptionHandler();
-
+        app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<CorrelationIdMiddleware>();
 
-        app.UseHttpsRedirection();
+        if (!app.Environment.IsDevelopment())
+            app.UseHsts();
+
         app.UseStaticFiles();
 
-        app.UseRateLimiter();
-
         app.UseAuthentication();
+        app.UseRateLimiter();
         app.UseAuthorization();
 
         app.UseMiddleware<IdempotencyMiddleware>();
 
         app.MapControllers();
-        app.MapRazorPages();
+        app.MapRazorPages().RequireRateLimiting("dashboard");
 
         app.Run();
     }

@@ -7,15 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace HarborShield.Infrastructure.Persistence.Seed;
 
-/// <summary>
-/// Seeds a handful of realistic vessels/risk cases so a freshly-deployed instance has content
-/// to look at instead of an empty database. Explanations for these cases are generated with
-/// the real local LLM once, here, and cached on the entity - so viewing them is instant even
-/// though nothing is precomputed for cases created later through the API (those run live).
-/// One vessel ("MV Shadow Runner") is deliberately left unscreened so the real
-/// SanctionsScreeningWorker discovers and flags it through the actual vendor-call pipeline
-/// shortly after startup, rather than being faked here.
-/// </summary>
 public static class DemoDataSeeder
 {
     public static async Task SeedAsync(
@@ -41,7 +32,6 @@ public static class DemoDataSeeder
         routeDeviationVessel.MarkScreened();
         restrictedZoneVessel.MarkScreened();
         trackingGapVessel.MarkScreened();
-        // sanctionsVessel left unscreened on purpose - see summary above.
 
         var cleanPrev = VesselPositionEvent.Create(cleanVessel.Id, 25.2, 55.3, 14.0, 90, "Jebel Ali", now.AddHours(-12));
         var cleanCurrent = VesselPositionEvent.Create(cleanVessel.Id, 25.6, 56.1, 13.5, 88, "Jebel Ali", now.AddHours(-6));
@@ -120,8 +110,6 @@ public static class DemoDataSeeder
             }
             catch (Exception ex)
             {
-                // Demo data seeding shouldn't block startup if the model isn't available yet -
-                // the explain endpoint falls back to live generation on first request either way.
                 logger.LogWarning(ex, "Could not pre-generate demo explanation for risk case {RiskCaseId}; it will generate on first request instead.", riskCase.Id);
             }
         }
