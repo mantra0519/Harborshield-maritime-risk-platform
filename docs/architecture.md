@@ -180,3 +180,27 @@ The Api exposes `/mcp` (streamable HTTP, stateless, behind the same API-key auth
 | Customer endpoint down for hours | Exponential backoff up to 1 h, dead-letter after 8 attempts, manual replay |
 | Client retries a POST | Idempotent replay; no duplicate positions |
 | Notification connection drops | Listener reconnects with backoff; workers fall back to a 30 s poll |
+| Deploy produces an unhealthy API | `deploy.sh` polls `/health` through Caddy for 150 s, then redeploys the previous image tag and fails the pipeline |
+| Base image or apt repository retired | `images` builds every Dockerfile on each PR, so the break shows up before merge; Dependabot proposes base image updates weekly |
+
+## 6. Delivery pipeline
+
+```mermaid
+flowchart LR
+    pr[Pull request] --> dotnet[.NET format, build, unit tests]
+    pr --> integ[Integration tests on Testcontainers Postgres]
+    pr --> ml[ML ruff and pytest]
+    pr --> cfg[Compose config and shellcheck]
+    dotnet & integ & ml & cfg --> images[Build api, worker, ml, postgres images]
+    images --> gate{CI passed}
+    gate -->|required check| merge[Merge to main]
+    merge --> push[Same pipeline, images pushed to GHCR as sha and latest]
+    push --> deploy[Deploy job, production environment]
+    deploy --> ec2[EC2: pull sha images, compose up, health check, roll back on failure]
+```
+
+* `main` is protected by a ruleset that requires the single `CI passed` check. That job depends on every other job and fails unless all of them succeeded, so adding a job never needs a settings change, and a skipped or cancelled job cannot let a merge through.
+* Pull requests build every image without pushing it. A Dockerfile that no longer builds fails the PR, not the deploy.
+* The server never builds. It pulls the images tagged with the commit SHA that passed CI, so production runs exactly what was tested, and a t3.small does not have to compile .NET.
+* Deploy runs only when the `DEPLOY_HOST` repository variable is set, behind the `production` environment, and one at a time. `scripts/deploy.sh` records the last good SHA and rolls back to it if the API does not report healthy.
+* Rollback is image-only. The Worker applies EF migrations at startup, so a migration that is not backward compatible would survive a rollback. Migrations have to stay additive (expand, then contract in a later release).
