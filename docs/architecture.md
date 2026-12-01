@@ -81,10 +81,13 @@ sequenceDiagram
 
     W->>DB: BEGIN; SELECT ... FOR UPDATE SKIP LOCKED LIMIT 50
     loop each claimed position
-        W->>DB: last 32 positions for vessel
+        W->>DB: previous position for vessel
         W->>W: rules (zones, implied speed, gaps)
-        W->>M: POST /v1/tracks/score (timeout 2s, circuit breaker)
-        M-->>W: score, threshold, top features, predicted type
+        W->>DB: first position per 5-min bucket, current voyage, up to 32
+        opt window is full and this position opens a new bucket
+            W->>M: POST /v1/tracks/score (timeout 2s, circuit breaker)
+            M-->>W: score, threshold, top features, predicted type
+        end
         W->>DB: skip if same case type opened for vessel in last 6h
         W->>DB: INSERT risk_cases + webhook_deliveries (outbox)
         W->>DB: UPDATE position SET processed_at
@@ -146,6 +149,7 @@ flowchart LR
     onnx --> api2[FastAPI + onnxruntime]
 ```
 
+* **Serving builds the window the model was trained on.** Training floors timestamps to 5-minute buckets, keeps the first report in each, and splits voyages at gaps over 2 hours. The worker asks Postgres for the same thing (`DISTINCT ON (date_bin('5 minutes', ...))`, newest 32 buckets, cut at the last gap over 2 hours) and calls the model only when all 32 buckets exist and the current report opens a new one. Dense AIS (a report every few seconds) therefore costs one model call per vessel per 5 minutes, not one per report. Tracks with a gap over 2 hours are left to the gap rule until 32 new buckets accumulate. A test pins the service's bucketing to the training code.
 * **One feature implementation.** `features.track_features` runs both in training and inside the service, so training and serving cannot compute features differently. The standardizer artifact records the feature list and refuses to load if the code's list changes.
 * **Evaluation without labels.** There is no ground truth for "suspicious" in AIS, so evaluation injects four controlled kinds of tampering (position jump, dark gap, speed spoof, erratic course) into 10% of windows from held-out vessels, and measures detectors on recovering them. Splits are by vessel hash, so no vessel appears in two splits.
 * **Thresholds from a budget.** Each detector's threshold is the 98th percentile of its scores on clean validation windows (a 2% false-alarm budget), and model selection uses validation PR-AUC. Test numbers are reported once.
