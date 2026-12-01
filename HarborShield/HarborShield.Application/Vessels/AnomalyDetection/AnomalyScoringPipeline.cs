@@ -16,7 +16,7 @@ public sealed class AnomalyScoringPipeline(
     ILogger<AnomalyScoringPipeline> logger)
 {
     public const int HistoryWindow = 32;
-    public const int MinPointsForModel = 8;
+    public const int MinPointsForModel = HistoryWindow;
     public const double IdentityMismatchMinConfidence = 0.8;
     public static readonly TimeSpan CoalescingWindow = TimeSpan.FromHours(6);
 

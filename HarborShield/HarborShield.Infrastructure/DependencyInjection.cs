@@ -82,6 +82,13 @@ public static class DependencyInjection
                 builder.AddTimeout(TimeSpan.FromSeconds(2));
             });
 
+        services.AddHttpClient<ModelReportClient>((sp, client) =>
+            {
+                var baseUrl = sp.GetRequiredService<IConfiguration>()["TrackModel:BaseUrl"];
+                client.BaseAddress = new Uri(string.IsNullOrWhiteSpace(baseUrl) ? "http://ml:8000/" : baseUrl);
+                client.Timeout = TimeSpan.FromSeconds(5);
+            });
+
         services.AddSingleton<WorkSignal>();
 
         return services;

@@ -1,0 +1,383 @@
+{
+  "version": "track-20261201-1736",
+  "data": {
+    "windows": 266553,
+    "vessels": 15955,
+    "split_windows": {
+      "train": 186206,
+      "val": 41548,
+      "test": 38799
+    }
+  },
+  "anomaly": {
+    "selection": {
+      "criterion": "validation PR-AUC",
+      "val_pr_auc": {
+        "iforest": 0.7125349078344023,
+        "autoencoder": 0.82954533807161
+      },
+      "chosen": "autoencoder"
+    },
+    "thresholds": {
+      "iforest": 0.11635218560695648,
+      "autoencoder": 6.659427165985107
+    },
+    "test": {
+      "rules": {
+        "precision": 0.809172052939366,
+        "recall": 0.6737570476678626,
+        "f1": 0.7352817787721997,
+        "false_positive_rate": 0.01776657019228014,
+        "recall_by_type": {
+          "position_jump": 1.0,
+          "dark_gap": 0.6284263959390863,
+          "speed_spoof": 0.07334710743801653,
+          "erratic_course": 0.9896265560165975
+        }
+      },
+      "iforest": {
+        "precision": 0.8103917301414582,
+        "recall": 0.7634546386468478,
+        "f1": 0.7862232779097387,
+        "false_positive_rate": 0.01997306358712783,
+        "recall_by_type": {
+          "position_jump": 0.9878172588832488,
+          "dark_gap": 0.15431472081218275,
+          "speed_spoof": 0.9576446280991735,
+          "erratic_course": 0.9616182572614108
+        },
+        "pr_auc": 0.6966050740517535
+      },
+      "rules_or_iforest": {
+        "precision": 0.7862038470042008,
+        "recall": 0.911327524346489,
+        "f1": 0.8441543026706232,
+        "false_positive_rate": 0.027710118348282086,
+        "recall_by_type": {
+          "position_jump": 1.0,
+          "dark_gap": 0.6629441624365482,
+          "speed_spoof": 0.9865702479338843,
+          "erratic_course": 0.9989626556016598
+        }
+      },
+      "autoencoder": {
+        "precision": 0.8207700650759219,
+        "recall": 0.7757560225525372,
+        "f1": 0.7976284584980237,
+        "false_positive_rate": 0.0189414562856406,
+        "recall_by_type": {
+          "position_jump": 0.9380710659898477,
+          "dark_gap": 0.18781725888324874,
+          "speed_spoof": 0.9958677685950413,
+          "erratic_course": 0.9896265560165975
+        },
+        "pr_auc": 0.8221329508031917
+      },
+      "rules_or_autoencoder": {
+        "precision": 0.7759515570934256,
+        "recall": 0.9195284469502819,
+        "f1": 0.8416608022519353,
+        "false_positive_rate": 0.02968736567613262,
+        "recall_by_type": {
+          "position_jump": 1.0,
+          "dark_gap": 0.6812182741116751,
+          "speed_spoof": 1.0,
+          "erratic_course": 1.0
+        }
+      }
+    },
+    "autoencoder_training": {
+      "epoch": 39,
+      "val_loss": 0.12676472961902618
+    },
+    "onnx_parity_max_abs_diff": 4.76837158203125e-06
+  },
+  "vessel_type": {
+    "selection": {
+      "criterion": "validation macro F1",
+      "chosen": "hgb"
+    },
+    "class_counts_train": {
+      "cargo": 4856,
+      "tanker": 2371,
+      "fishing": 2189,
+      "passenger": 3786,
+      "tug": 11695,
+      "pleasure": 3713
+    },
+    "hgb": {
+      "val": {
+        "window_macro_f1": 0.6586752705273655,
+        "window_balanced_accuracy": 0.6747256015274347,
+        "per_class_f1": {
+          "cargo": 0.5625920471281296,
+          "tanker": 0.4386422976501306,
+          "fishing": 0.6245353159851301,
+          "passenger": 0.7348777348777349,
+          "tug": 0.8350836250486192,
+          "pleasure": 0.7563206024744487
+        },
+        "vessel_macro_f1": 0.7182179813170526,
+        "high_confidence_coverage": 0.43002868983104875,
+        "high_confidence_accuracy": 0.9191994069681245,
+        "expected_calibration_error": 0.010252974350284445,
+        "confusion_matrix": [
+          [
+            573,
+            270,
+            10,
+            33,
+            76,
+            14
+          ],
+          [
+            196,
+            252,
+            20,
+            0,
+            30,
+            12
+          ],
+          [
+            20,
+            7,
+            252,
+            23,
+            15,
+            66
+          ],
+          [
+            66,
+            16,
+            8,
+            571,
+            79,
+            53
+          ],
+          [
+            192,
+            90,
+            74,
+            98,
+            2147,
+            138
+          ],
+          [
+            14,
+            4,
+            60,
+            36,
+            56,
+            703
+          ]
+        ]
+      },
+      "test": {
+        "window_macro_f1": 0.6394950144795348,
+        "window_balanced_accuracy": 0.6516925885737739,
+        "per_class_f1": {
+          "cargo": 0.5687344913151364,
+          "tanker": 0.4247171453437772,
+          "fishing": 0.6378035902851109,
+          "passenger": 0.6968590211833455,
+          "tug": 0.8393540161495963,
+          "pleasure": 0.669501822600243
+        },
+        "vessel_macro_f1": 0.6595452676131809,
+        "high_confidence_coverage": 0.4256254225828262,
+        "high_confidence_accuracy": 0.9058776806989675,
+        "expected_calibration_error": 0.029250179742984946,
+        "confusion_matrix": [
+          [
+            573,
+            257,
+            15,
+            26,
+            69,
+            22
+          ],
+          [
+            261,
+            244,
+            11,
+            1,
+            32,
+            10
+          ],
+          [
+            8,
+            3,
+            302,
+            9,
+            29,
+            101
+          ],
+          [
+            55,
+            22,
+            10,
+            477,
+            66,
+            50
+          ],
+          [
+            137,
+            49,
+            86,
+            104,
+            1975,
+            143
+          ],
+          [
+            19,
+            15,
+            71,
+            72,
+            41,
+            551
+          ]
+        ]
+      }
+    },
+    "gru": {
+      "val": {
+        "window_macro_f1": 0.6172329438019429,
+        "window_balanced_accuracy": 0.658504002070087,
+        "per_class_f1": {
+          "cargo": 0.525116519937856,
+          "tanker": 0.4396617986164489,
+          "fishing": 0.49816176470588236,
+          "passenger": 0.7206851119894598,
+          "tug": 0.8002471169686985,
+          "pleasure": 0.7195253505933118
+        },
+        "vessel_macro_f1": 0.6700561601143594,
+        "high_confidence_coverage": 0.2610774625438317,
+        "high_confidence_accuracy": 0.945054945054945,
+        "expected_calibration_error": 0.042503913672706846,
+        "confusion_matrix": [
+          [
+            507,
+            353,
+            59,
+            14,
+            29,
+            14
+          ],
+          [
+            161,
+            286,
+            38,
+            3,
+            15,
+            7
+          ],
+          [
+            23,
+            1,
+            271,
+            20,
+            16,
+            52
+          ],
+          [
+            89,
+            20,
+            24,
+            547,
+            61,
+            52
+          ],
+          [
+            164,
+            110,
+            230,
+            103,
+            1943,
+            189
+          ],
+          [
+            11,
+            21,
+            83,
+            38,
+            53,
+            667
+          ]
+        ]
+      },
+      "test": {
+        "window_macro_f1": 0.603065458348463,
+        "window_balanced_accuracy": 0.631029990953075,
+        "per_class_f1": {
+          "cargo": 0.518902123252201,
+          "tanker": 0.4174980813507291,
+          "fishing": 0.5588752196836555,
+          "passenger": 0.6730769230769231,
+          "tug": 0.8107262569832402,
+          "pleasure": 0.6393141457440293
+        },
+        "vessel_macro_f1": 0.6534770124938224,
+        "high_confidence_coverage": 0.24983096686950643,
+        "high_confidence_accuracy": 0.935723951285521,
+        "expected_calibration_error": 0.03239454483163768,
+        "confusion_matrix": [
+          [
+            501,
+            338,
+            55,
+            10,
+            41,
+            17
+          ],
+          [
+            229,
+            272,
+            38,
+            0,
+            9,
+            11
+          ],
+          [
+            12,
+            3,
+            318,
+            13,
+            28,
+            78
+          ],
+          [
+            78,
+            29,
+            24,
+            455,
+            44,
+            50
+          ],
+          [
+            123,
+            76,
+            169,
+            126,
+            1814,
+            186
+          ],
+          [
+            26,
+            26,
+            82,
+            68,
+            45,
+            522
+          ]
+        ]
+      }
+    },
+    "gru_training": {
+      "epoch": 14,
+      "val_balanced_accuracy": 0.6556232684485588
+    },
+    "onnx_parity_max_abs_diff": 4.172325134277344e-07
+  },
+  "runtime_s": 296.3
+}

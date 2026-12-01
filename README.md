@@ -2,161 +2,131 @@
 
 [![CI](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml)
 
-**Live demo: [http://3.139.112.141:8080/](http://3.139.112.141:8080/)** — no login required, browse real vessels and risk cases directly. Interactive API docs at [/scalar](http://3.139.112.141:8080/scalar).
+Vessel-behaviour risk monitoring on real AIS data. Positions stream in through an idempotent API, rule checks and a learned track model score every vessel, and analysts get a chart of open notices, each with the evidence behind it. A small local LLM writes case narratives, and an MCP endpoint lets an AI assistant investigate cases with the same permissions as the API.
 
-A maritime cargo, vessel-route anomaly, and sanctions-risk platform: it ingests vessel position/cargo data, flags anomalous behavior with rule-based detection, screens vessels against a simulated sanctions vendor, and generates a plain-language explanation of each flagged case using a fully local, offline LLM — no OpenAI/Anthropic API key, no external AI service, no per-request cost.
+**Live:** http://3.139.112.141/ · API docs at `/scalar` · model report at `/Model`
 
-Built as a real, deployed system (not just code that compiles) — every piece described below has been run, tested, and verified working, including the live AWS deployment.
+## Problem
 
-## What it does
+AIS is the only near-real-time picture of who is where at sea, and it is an unauthenticated radio broadcast. Ships switch transponders off, report positions they are not at, report speeds that do not match their movement, and declare themselves as one type of vessel while operating as another.
 
-1. **Ingests** vessel position events and cargo manifests via a REST API
-2. **Detects anomalies** with rule-based checks: route deviation (implausible speed/distance), restricted-zone entry, and tracking gaps (AIS signal loss)
-3. **Screens vessels** against a simulated sanctions/ownership vendor, with retry + circuit breaker + timeout handling for a vendor that's deliberately unreliable
-4. **Creates and tracks risk cases** — open, acknowledge, resolve — queryable via API
-5. **Notifies customers** of risk case events via HMAC-signed, retried webhooks
-6. **Explains itself**: the Risk Case Copilot retrieves similar historical cases (pgvector similarity search) and generates a plain-language explanation of why a case was flagged — entirely on a locally-hosted LLM, cached after first generation
-7. **Serves a dashboard** — a plain server-rendered page (no SPA framework) showing live vessels and risk cases, so the system is understandable without an API client or auth token
+Hand-written rules catch the physically impossible cases well. They miss anything subtler, and every new pattern means another rule. A learned model generalises better but gives no hard guarantees and is harder to explain. The aim was a system that uses both, measured honestly on real traffic, within a fixed alert budget an analyst team could live with.
+
+## Approach
+
+1. **Data.** Three days of US coastal AIS from NOAA MarineCadastre: 23.8M raw reports from about 19,000 vessels. The pipeline validates MMSIs against the ITU country-code range, drops "not available" sentinel values (speed 102.3, course 360, heading 511), removes duplicate reports, resamples to 5-minute fixes, splits voyages at gaps over 2 hours, and cuts 32-point windows (at most 24 per vessel, so busy ferries don't dominate). Result: 266,553 windows from 15,955 vessels. A data contract fails the build if timestamp units, ordering or coordinate ranges are wrong. It exists because a pandas upgrade once changed the internal time unit and silently broke every time feature (see *What went wrong* below).
+2. **Features.** 17 track features (speed statistics, turn rates, gaps, path straightness, implied-versus-reported speed, radius of gyration), implemented once and imported by both training and serving.
+3. **Evaluation without labels.** There is no labelled "suspicious" set for AIS, so held-out vessels get four kinds of controlled tampering injected into 10% of their windows: position jumps, dark gaps, speed spoofing and erratic course. Splits are by vessel hash, so no vessel appears in two splits. Thresholds are set on the validation split at a **2% false-alarm budget**. Test numbers are reported once.
+4. **Models.** Anomaly detection compares the existing rules, an IsolationForest and a PyTorch autoencoder. Vessel type from movement alone compares gradient boosting on features against a bidirectional GRU on raw sequences. Selection is automatic on validation metrics.
+5. **Shipping.** Every model is exported to ONNX and evaluated *from the exported file*, with a recorded parity check against the framework output (max difference 5e-6). The serving container has onnxruntime, numpy and FastAPI only.
+
+## Results (held-out vessels)
+
+| Detector | Precision | Recall | False alarms | Jump | Dark gap | Speed spoof | Erratic |
+|---|---|---|---|---|---|---|---|
+| Rules (original system) | 0.81 | 0.67 | 1.8% | 1.00 | 0.63 | 0.07 | 0.99 |
+| IsolationForest | 0.81 | 0.76 | 2.0% | 0.99 | 0.15 | 0.96 | 0.96 |
+| Autoencoder (shipped) | 0.82 | 0.78 | 1.9% | 0.94 | 0.19 | 1.00 | 0.99 |
+| **Rules + autoencoder (production)** | 0.78 | **0.92** | 3.0% | 1.00 | 0.68 | 1.00 | 1.00 |
+
+The two are complementary. Rules are near-perfect on jumps and long gaps and blind to speed spoofing; the model is the reverse. Running both lifts recall from 0.67 to 0.92 for 1.2 extra points of false alarms. Neither is good at *short* dark gaps (under the 4-hour rule threshold); that is the next thing to work on.
+
+| Vessel type from movement | Macro F1 | Vessel-level F1 | Accuracy when confidence ≥ 0.8 |
+|---|---|---|---|
+| Gradient boosting, 17 features (shipped) | 0.64 | 0.66 | 0.91 on 43% of windows |
+| Bi-GRU on raw sequence | 0.60 | 0.65 | 0.94 on 25% of windows |
+
+The simpler model won. Cargo ships and tankers are the main confusion; they genuinely move alike, which is why identity-mismatch notices are only raised above 80% confidence and only while a vessel is underway.
+
+Figures, the full metric file and live drift are on the `/Model` page and in [`ml/reports`](ml/reports).
+
+### What went wrong, and what it changed
+
+* **Time units.** The first training run used timestamps that pandas 3 stores in microseconds, while my conversion assumed nanoseconds, so every duration in training was 1,000× too small. Serving computed real seconds. The rules looked like they had a 15% false-alarm rate on real traffic, which is what gave it away. The fix was a unit-safe conversion, a regression test for every pandas time unit, and the data contract above.
+* **Short windows.** In the first end-to-end replay the model flagged 59% of tracks. Vessels with fewer than 32 positions produced shorter windows than anything in training, and window duration became the top "anomalous" feature. The model is now only called on full windows, and the service rejects anything shorter instead of scoring it.
 
 ## Architecture
 
-Modular monolith (not microservices) — two deployables (Api, Worker) sharing clean layer boundaries (Domain / Application / Infrastructure), structured so it could split into real services later without a rewrite.
+Detail, sequence diagrams, failure modes and decision records: **[docs/architecture.md](docs/architecture.md)**.
 
 ```
-Api (REST + dashboard, auth, rate limiting)  ─┐
-                                                ├─> Application (CQRS via Mediator) ─> Domain (entities)
-Worker (background jobs)  ─────────────────────┘                    │
-                                                                     └─> Infrastructure (EF Core/Postgres, HttpClient/Polly, RiskCopilot RAG)
+clients ─► Caddy ─► Api (.NET 10) ──────────────┐
+                     │  REST · chart UI · /mcp   │
+                     ▼                           ▼
+               PostgreSQL 16  ◄──NOTIFY──  Worker (.NET 10) ──► Track model (FastAPI + ONNX)
+          PostGIS · pgvector              queue consumers   ──► sanctions vendor, webhooks
 ```
 
-- **Api** — the public surface. Serves the JSON REST API (auth-protected, rate-limited) and a read-only Razor Pages dashboard (unauthenticated, for anyone to browse).
-- **Worker** — four hosted background services, each polling its own Postgres-backed queue: anomaly detection, sanctions screening, webhook delivery, and risk-case embedding (for RAG retrieval). No message broker in v1 — Postgres itself is the queue.
-- Both processes share the same Domain/Application/Infrastructure/RiskCopilot libraries and are built from the same solution.
+* **Queues in Postgres.** Workers claim rows with `FOR UPDATE SKIP LOCKED` inside a transaction, so a crash rolls back cleanly and replicas never collide. Insert triggers send `pg_notify`, so work starts in milliseconds without polling.
+* **Transactional outbox** for webhooks, with HMAC-SHA256 signatures over `timestamp.body`, exponential backoff with jitter, dead-lettering after 8 attempts, and a replay endpoint.
+* **Idempotency** keyed per API client, with request hashing (`422` when a key is reused with a different body), in-flight detection (`409` + `Retry-After`), and 24-hour expiry.
+* **Graceful degradation.** The model call has a 2-second timeout and a circuit breaker. If it fails, rules keep running and a `degraded` metric increments.
+* **Case coalescing.** One notice per vessel per case type per 6 hours, instead of one per position report.
+* **Provenance.** Every case records whether a rule, the model, the sanctions vendor or an analyst raised it, plus the model version.
+* **Observability.** OpenTelemetry traces and metrics (`harborshield.*` meter), Prometheus metrics and per-feature population stability index on the model service, and correlation IDs in every log line.
 
-## Live deployment
+## Using it from an AI assistant (MCP)
 
-Running right now on AWS: a single EC2 instance (free-tier eligible `t2/t3.micro`, 1 vCPU / 1GB RAM) running the exact `docker-compose.yml` in this repo — Postgres, Api, and Worker as three containers, Elastic IP for a stable address. No managed database, no load balancer, no orchestration platform — deliberately minimal so it costs nothing beyond the AWS free tier.
+`/mcp` is a streamable-HTTP MCP server with tools `list_open_cases`, `get_case`, `get_vessel_track`, `score_vessel_track`, `explain_case` and `resolve_case`. They are thin adapters over the same Mediator handlers as the REST API, so the assistant gets the same validation, auth and rate limits.
 
-Deploying an update means SSHing in, `git pull`, and `docker compose up -d --build` — there's no CI/CD pipeline pushing changes automatically yet (see Roadmap).
+```json
+{
+  "mcpServers": {
+    "harborshield": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": { "X-Api-Key": "<your key>" }
+    }
+  }
+}
+```
 
-## Solution structure
-
-| Project | Type | Purpose |
-|---|---|---|
-| `HarborShield.Api` | ASP.NET Core Web API | REST endpoints, dashboard (Razor Pages), auth, rate limiting, idempotency |
-| `HarborShield.Worker` | Worker Service | Anomaly detection, sanctions screening, webhook delivery, risk-case embedding |
-| `HarborShield.Domain` | Class Library | Entities: Vessel, CargoManifest, RiskCase, RestrictedZone, WebhookEndpoint/Delivery, IdempotencyRecord |
-| `HarborShield.Application` | Class Library | Use cases/handlers (CQRS via [Mediator](https://github.com/martinothamar/Mediator)), FluentValidation pipeline |
-| `HarborShield.Infrastructure` | Class Library | EF Core + PostgreSQL/PostGIS/pgvector, HttpClientFactory + Polly resilience, health checks |
-| `HarborShield.RiskCopilot` | Class Library | RAG: local embeddings + pgvector retrieval + LLamaSharp generation |
-| `HarborShield.Contracts` | Class Library | Shared DTOs/integration events |
-| `HarborShield.ServiceDefaults` | Class Library | Shared OpenTelemetry/health-check/resilience defaults (Aspire) |
-| `HarborShield.AppHost` | .NET Aspire App Host | Local orchestration of Api + Worker for `dotnet run`-based development |
-| `HarborShield.UnitTests` | xUnit | Handler/domain-logic unit tests |
-| `HarborShield.IntegrationTests` | xUnit | Testcontainers (real, isolated Postgres per run) + WireMock.Net (mock vendor) + WebApplicationFactory |
-
-## Tech stack
-
-**Runtime & language**
-- C# / .NET 10 — ASP.NET Core Web API, Worker Service, Razor Pages
-
-**CQRS & validation**
-- [Mediator](https://github.com/martinothamar/Mediator) — source-generated, MIT-licensed (not MediatR, which requires a commercial license for this kind of use)
-- FluentValidation, wired into the Mediator pipeline as a behavior
-
-**Data**
-- PostgreSQL, with two extensions in the same database: **PostGIS** (geospatial queries — restricted-zone containment checks) and **pgvector** (384-dim embeddings for RAG similarity search)
-- EF Core, code-first migrations
-
-**Resilience**
-- `HttpClientFactory` + `Microsoft.Extensions.Http.Resilience` (Polly) — retry with exponential backoff, circuit breaker, timeout — wrapping calls to the (deliberately flaky) sanctions vendor
-
-**Security**
-- Custom API key authentication scheme (`X-Api-Key` header, timing-safe comparison, fails closed if unconfigured)
-- ASP.NET Core built-in rate limiter (fixed window, per-IP, 100 req/min on customer-facing endpoints)
-- Idempotency-key middleware on ingestion endpoints (replays cached response instead of creating duplicates)
-- HMAC-SHA256 signed webhook payloads
-
-**Observability**
-- Serilog structured console logging, correlation IDs (`X-Correlation-Id`) propagated through every log line
-- Separate liveness (`/alive`) and readiness (`/health`, real Postgres connectivity check) endpoints
-
-**AI / RAG (Risk Case Copilot)**
-- [LLamaSharp](https://github.com/SciSharp/LLamaSharp) running fully local, quantized GGUF models on CPU — no external API call, no per-token cost
-- `bge-small-en-v1.5` (Q8, ~35MB) for embeddings, `Qwen2.5-0.5B-Instruct` (Q4_K_M, ~490MB) for generation — sized deliberately small so the whole stack (API + worker + both models + Postgres) fits comfortably on a 1GB free-tier cloud instance
-- Explanations are generated once and cached in Postgres; retrieval pulls similar historical cases via pgvector cosine-distance before generating, so answers are grounded in real prior cases, not just the current one
-
-**Docs**
-- OpenAPI + [Scalar](https://github.com/scalar/scalar) interactive API explorer (enabled in Development)
-
-**Testing & CI**
-- xUnit, FluentAssertions 7.x (last Apache-2.0-licensed release), Testcontainers.PostgreSql (real, isolated Postgres per test run), WireMock.Net (mock vendor)
-- GitHub Actions — restore, build, unit tests, integration tests against a real containerized Postgres, on every push
-
-**Containerization & deployment**
-- Multi-stage Dockerfiles for Api and Worker, `docker-compose.yml` for a one-command full stack (Postgres + Api + Worker)
-- Deployed on AWS EC2 (see [Live deployment](#live-deployment) above)
-
-## Running it locally
-
-### Option A — Docker Compose (full stack, closest to how it's actually deployed)
+## Running locally
 
 ```bash
-./scripts/download-models.sh          # downloads both GGUF models into ./models (~530 MB)
+cp .env.example .env
+```
+```bash
+./scripts/download-models.sh
+```
+```bash
 docker compose up -d --build
 ```
 
-This builds and starts three containers: `harborshield-postgres` (PostGIS + pgvector), `harborshield-api` (port `8080`), and `harborshield-worker`. The `./models` folder is mounted read-only into both the Api and Worker containers.
-
-Verify it's up:
+The UI is at http://localhost (through Caddy). To load real tracks (a sample of 400 held-out vessels ships with the repo):
 
 ```bash
-curl http://localhost:8080/alive     # liveness - always 200 once the process is running
-curl http://localhost:8080/health    # readiness - 200 only once Postgres is reachable
+docker compose exec ml hsml replay --api http://api:8080 --vessels 60
 ```
 
-Everything under `/api/*` (except the `/api/fake-vendor/*` and `/api/fake-customer/*` test doubles, which simulate external systems) requires an `X-Api-Key` header — the compose file sets it to `dev-local-harborshield-key-2026` (the same key the live demo uses). Interactive docs are at `http://localhost:8080/scalar`.
+Reproducing the models (downloads about 900 MB of NOAA data):
 
-`docker compose down` stops everything; add `-v` to also drop the Postgres data volume.
+```bash
+cd ml && mkdir -p data/raw && for d in 01 02 03; do curl -fLo data/raw/AIS_2023_01_$d.zip https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2023/AIS_2023_01_$d.zip; done
+```
+```bash
+uv run hsml dataset && uv run hsml train --track
+```
 
-### Option B — Visual Studio / `dotnet run` (day-to-day development)
+Training takes about 5 minutes on 4 CPU cores. MLflow runs are written to `ml/mlruns`.
 
-1. `docker compose up -d postgres` (just the database)
-2. Create your own `appsettings.Development.json` (both `HarborShield.Api` and `HarborShield.Worker`; this file is gitignored on purpose — it holds local connection strings/paths, not anything that should be shared or committed) pointing `RiskCopilot:GenerationModelPath` / `RiskCopilot:EmbeddingModelPath` at your local `./models/*.gguf` files
-3. Run `HarborShield.AppHost` (or `HarborShield.Api` and `HarborShield.Worker` directly) from Visual Studio 2026 / `dotnet run`
-
-### Trying the golden path
-
-1. `POST /api/vessels` — register a vessel (IMO number, name, flag country)
-2. `POST /api/vessels/{vesselId}/positions` — report a position; repeat with a position inside a restricted zone or a large speed/heading jump to trigger anomaly detection
-3. The Worker picks it up, creates a `RiskCase`, and (if sanctions screening flags the vessel) enriches it
-4. `GET /api/risk-cases/{riskCaseId}` — see the case, or browse it on the dashboard at `/`
-5. `GET /api/risk-cases/{riskCaseId}/explain` — the RAG copilot retrieves similar past cases and generates a plain-language explanation (first call per case runs live inference; cached afterward)
-6. `POST /api/webhook-endpoints` to register a receiver, then watch `harborshield-worker`'s logs deliver signed webhook payloads on case create/resolve
-
-All ingestion endpoints (`positions`, `cargo-manifests`) accept an `Idempotency-Key` header — replaying the same key + path returns the original cached response instead of creating a duplicate.
-
-## Testing
+## Tests
 
 ```bash
 dotnet test HarborShield/HarborShield.UnitTests
-docker build -t harborshield-maritime-risk-platform-postgres:latest ./docker/postgres   # integration tests spin this image up via Testcontainers
-dotnet test HarborShield/HarborShield.IntegrationTests
+```
+```bash
+cd ml && uv run pytest -q
 ```
 
-Integration tests spin up a real, isolated Postgres container per test run (via Testcontainers) and a WireMock server standing in for the sanctions vendor — no shared state between runs, and no dependency on any locally-running database. CI (`.github/workflows/ci.yml`) runs the same steps on every push to `main`.
+Integration tests use Testcontainers (a real Postgres with PostGIS and pgvector per run) and WireMock for the sanctions vendor; CI runs them on every push.
 
-## Security notes
+## Stack
 
-- The database is never exposed to the internet — only the application layer is. On the live deployment, the cloud firewall (AWS security group) only allows inbound traffic on the ports the app actually needs; the database port isn't opened at all.
-- Every write endpoint requires an API key; the dashboard is read-only with no endpoints that mutate data.
-- Secrets (the demo API key, DB password) are placeholder dev values, deliberately not meant to guard anything sensitive — this is a demo project with synthetic data, not a production system handling real customer data.
+.NET 10 (ASP.NET Core, EF Core, Mediator, FluentValidation, Polly, OpenTelemetry, Serilog, ModelContextProtocol SDK) · PostgreSQL 16 with PostGIS and pgvector · Python 3.12 (pandas, NumPy, scikit-learn, PyTorch, ONNX Runtime, FastAPI, MLflow, uv, ruff, pytest) · LLamaSharp with Qwen2.5-0.5B and bge-small for case narratives · D3 for the chart · Docker Compose, Caddy, GitHub Actions publishing images to GHCR · AWS EC2.
 
-## Roadmap (deferred)
+## Limitations
 
-- Split into true microservices
-- RabbitMQ/Wolverine event bus (replacing the Postgres-backed outbox used in v1)
-- Managed database (RDS) + proper secrets management (AWS Secrets Manager), Terraform for infrastructure-as-code
-- Dead-letter queues, centralized metrics/tracing backend
-- Partition sanctions/webhook workers by customer API key instead of a single shared rate-limit/circuit-breaker pool
-- gRPC between services, SignalR live updates
+* The injected tampering is a proxy for real deception. It measures sensitivity to known patterns, not discovery of new ones.
+* Three days of US waters is a narrow slice. Seasonal and regional behaviour (for example fishing seasons) is not represented, and the drift monitor is there to show when that matters.
+* Restricted areas marked *simulated* are fictional, and the sanctions vendor is a stub that fails on purpose to exercise the resilience path.

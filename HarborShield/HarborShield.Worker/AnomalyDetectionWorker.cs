@@ -38,7 +38,7 @@ public sealed class AnomalyDetectionWorker(
                 .AsNoTracking()
                 .Where(p => p.VesselId == current.VesselId && p.RecordedAt < current.RecordedAt)
                 .OrderByDescending(p => p.RecordedAt)
-                .Take(AnomalyScoringPipeline.HistoryWindow)
+                .Take(AnomalyScoringPipeline.HistoryWindow - 1)
                 .ToListAsync(cancellationToken);
 
             var anomalies = await pipeline.ScoreAsync(current, history, activeZones, cancellationToken);

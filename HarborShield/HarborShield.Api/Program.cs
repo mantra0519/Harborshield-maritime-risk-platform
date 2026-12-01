@@ -4,6 +4,7 @@ using System.Threading.RateLimiting;
 using HarborShield.Api.Authentication;
 using HarborShield.Api.ErrorHandling;
 using HarborShield.Api.Idempotency;
+using HarborShield.Api.Mcp;
 using HarborShield.Api.Middleware;
 using HarborShield.Application;
 using HarborShield.Infrastructure;
@@ -43,20 +44,36 @@ public class Program
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy("api", context => RateLimitPartition.GetTokenBucketLimiter(
-                context.User.FindFirstValue(ClaimTypes.NameIdentifier)
-                    ?? $"ip:{context.Connection.RemoteIpAddress}",
-                _ => new TokenBucketRateLimiterOptions
-                {
-                    TokenLimit = 120,
-                    TokensPerPeriod = 2,
-                    ReplenishmentPeriod = TimeSpan.FromSeconds(1),
-                    QueueLimit = 0
-                }));
+            options.AddPolicy("api", context =>
+            {
+                var clientId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+                var perSecond = clientId is null
+                    ? 1
+                    : builder.Configuration.GetValue($"RateLimits:{clientId}", builder.Configuration.GetValue("RateLimits:Default", 2));
+                return RateLimitPartition.GetTokenBucketLimiter(
+                    clientId ?? $"ip:{context.Connection.RemoteIpAddress}",
+                    _ => new TokenBucketRateLimiterOptions
+                    {
+                        TokenLimit = perSecond * 60,
+                        TokensPerPeriod = perSecond,
+                        ReplenishmentPeriod = TimeSpan.FromSeconds(1),
+                        QueueLimit = 0
+                    });
+            });
+            options.OnRejected = (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                    context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString();
+                return ValueTask.CompletedTask;
+            };
             options.AddPolicy("dashboard", context => RateLimitPartition.GetFixedWindowLimiter(
                 $"ip:{context.Connection.RemoteIpAddress}",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1) }));
         });
+
+        builder.Services.AddMcpServer(options => options.ServerInfo = new() { Name = "harborshield", Version = "1.0.0" })
+            .WithHttpTransport(options => options.Stateless = true)
+            .WithTools<RiskInvestigationTools>();
 
         builder.Services.AddProblemDetails();
         builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
@@ -83,6 +100,7 @@ public class Program
         app.UseMiddleware<IdempotencyMiddleware>();
 
         app.MapControllers();
+        app.MapMcp("/mcp").RequireAuthorization().RequireRateLimiting("api");
         app.MapRazorPages().RequireRateLimiting("dashboard");
 
         app.Run();
