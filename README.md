@@ -1,6 +1,6 @@
 # HarborShield
 
-[![CI](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml)
 
 Vessel-behaviour risk monitoring on real AIS data. Positions stream in through an idempotent API, rule checks and a learned track model score every vessel, and analysts get a chart of open notices, each with the evidence behind it. A small local LLM writes case narratives, and an MCP endpoint lets an AI assistant investigate cases with the same permissions as the API.
 
@@ -44,6 +44,8 @@ Figures, the full metric file and live drift are on the `/Model` page and in [`m
 
 * **Time units.** The first training run used timestamps that pandas 3 stores in microseconds, while my conversion assumed nanoseconds, so every duration in training was 1,000× too small. Serving computed real seconds. The rules looked like they had a 15% false-alarm rate on real traffic, which is what gave it away. The fix was a unit-safe conversion, a regression test for every pandas time unit, and the data contract above.
 * **Short windows.** In the first end-to-end replay the model flagged 59% of tracks. Vessels with fewer than 32 positions produced shorter windows than anything in training, and window duration became the top "anomalous" feature. The model is now only called on full windows, and the service rejects anything shorter instead of scoring it.
+* **A red pipeline got merged.** The upgrade PR was merged while CI was failing, because `main` had no required checks. The failure itself came from the Postgres image: `postgis/postgis:16-3.4` is built on Debian bullseye, whose repositories were retired after it reached end of life, so `apt-get update` broke a build that had passed in July. The image now starts from `postgres:16-bookworm`, every Dockerfile is built on each PR, and `main` requires a single aggregate `CI passed` check (see [delivery pipeline](docs/architecture.md#6-delivery-pipeline)).
+* **Health checks only existed in Development.** The Aspire defaults mapped `/health` and `/alive` only in Development, while Caddy actively probes `/alive` in production. A 404 there makes Caddy mark the API as down and answer every request with 503. The endpoints are now always mapped, and Caddy keeps them off the public internet.
 
 ## Architecture
 
