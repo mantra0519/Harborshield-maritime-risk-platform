@@ -81,17 +81,3 @@ def build_windows(df: pd.DataFrame, spec: TrackSpec = TRACK, seed: int = 0) -> W
     chosen = np.array(sorted(window_starts[i] for i in keep), dtype=np.int64)
     gather = chosen[:, None] + np.arange(w)[None, :]
     return WindowSet(values[gather], mmsi[chosen], vtype[chosen])
-
-
-def points_to_track(points: list[dict], spec: TrackSpec = TRACK) -> np.ndarray:
-    import pandas as pd
-
-    frame = pd.DataFrame(points)
-    frame["ts"] = pd.to_datetime(frame["timestamp"], utc=True)
-    frame = frame.sort_values("ts").drop_duplicates("ts")
-    frame["mmsi"] = 0
-    frame = frame.rename(columns={"latitude": "lat", "longitude": "lon", "speed_knots": "sog", "course_degrees": "cog"})
-    bucket = frame["ts"].dt.floor(f"{spec.resample_minutes}min")
-    frame = frame.assign(bucket=bucket).drop_duplicates("bucket", keep="last").tail(spec.window_points)
-    t = epoch_seconds(frame["ts"])
-    return np.column_stack([t.astype(np.float64), frame[["lat", "lon", "sog", "cog"]].to_numpy(np.float64)])

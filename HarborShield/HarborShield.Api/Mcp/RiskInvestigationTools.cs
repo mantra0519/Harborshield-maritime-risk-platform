@@ -3,6 +3,7 @@ using HarborShield.Application.RiskCases.Commands.ResolveRiskCase;
 using HarborShield.Application.RiskCases.Queries.ExplainRiskCase;
 using HarborShield.Application.RiskCases.Queries.GetRiskCaseById;
 using HarborShield.Application.RiskCases.Queries.ListRiskCases;
+using HarborShield.Application.Vessels.AnomalyDetection;
 using HarborShield.Application.Vessels.Queries.GetVesselById;
 using HarborShield.Application.Vessels.Queries.GetVesselTrack;
 using HarborShield.Application.Vessels.TrackModel;
@@ -15,7 +16,7 @@ using ModelContextProtocol.Server;
 namespace HarborShield.Api.Mcp;
 
 [McpServerToolType]
-public sealed class RiskInvestigationTools(IMediator mediator, ITrackModelClient trackModel)
+public sealed class RiskInvestigationTools(IMediator mediator, ITrackModelClient trackModel, ITrackWindowSource trackWindows)
 {
     [McpServerTool(Name = "list_open_cases", ReadOnly = true)]
     [Description("Lists unresolved maritime risk cases, newest first, optionally filtered by minimum severity.")]
@@ -50,18 +51,19 @@ public sealed class RiskInvestigationTools(IMediator mediator, ITrackModelClient
         mediator.Send(new GetVesselTrackQuery(vesselId, Math.Clamp(maxPoints, 1, 500)), cancellationToken).AsTask();
 
     [McpServerTool(Name = "score_vessel_track", ReadOnly = true)]
-    [Description("Runs the deployed track model on a vessel's latest positions and returns the anomaly score, threshold, top contributing features and the vessel type its movement resembles.")]
+    [Description("Runs the deployed track model on a vessel's latest 32 five-minute positions and returns the anomaly score, threshold, top contributing features and the vessel type its movement resembles.")]
     public async Task<object> ScoreVesselTrack([Description("Vessel id")] Guid vesselId, CancellationToken cancellationToken)
     {
-        var track = await mediator.Send(new GetVesselTrackQuery(vesselId, 64), cancellationToken);
-        if (track.Points.Count < 2)
-            return new { error = "Not enough positions to score." };
+        var latest = await mediator.Send(new GetVesselTrackQuery(vesselId, 1), cancellationToken);
+        if (latest.Points.Count == 0)
+            return new { error = "The vessel has no positions." };
+
+        var window = await trackWindows.GetWindowAsync(vesselId, latest.Points[^1].RecordedAt, cancellationToken);
+        if (!TrackWindow.IsFull(window))
+            return new { error = $"The model needs {TrackWindow.Points} consecutive five-minute positions in the current voyage; this vessel has {window.Count}." };
 
         var verdict = await trackModel.ScoreAsync(
-            new TrackScoringRequest(
-                vesselId.ToString(),
-                track.DeclaredType,
-                track.Points.Select(p => new TrackPoint(p.RecordedAt, p.Latitude, p.Longitude, p.SpeedKnots, p.HeadingDegrees)).ToList()),
+            AnomalyScoringPipeline.BuildRequest(vesselId.ToString(), latest.DeclaredType, window),
             cancellationToken);
 
         return verdict is null ? new { error = "Track model is unavailable; rule-based detection is still active." } : verdict;

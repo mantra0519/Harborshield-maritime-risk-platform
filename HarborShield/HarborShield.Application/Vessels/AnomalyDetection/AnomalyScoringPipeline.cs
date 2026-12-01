@@ -12,26 +12,26 @@ public sealed class AnomalyScoringPipeline(
     IApplicationDbContext db,
     VesselAnomalyDetector rules,
     ITrackModelClient model,
+    ITrackWindowSource windows,
     TimeProvider clock,
     ILogger<AnomalyScoringPipeline> logger)
 {
-    public const int HistoryWindow = 32;
-    public const int MinPointsForModel = HistoryWindow;
     public const double IdentityMismatchMinConfidence = 0.8;
     public static readonly TimeSpan CoalescingWindow = TimeSpan.FromHours(6);
 
     public async Task<IReadOnlyList<DetectedAnomaly>> ScoreAsync(
         VesselPositionEvent current,
-        IReadOnlyList<VesselPositionEvent> historyNewestFirst,
+        VesselPositionEvent? previous,
         IReadOnlyList<RestrictedZone> activeZones,
         CancellationToken cancellationToken)
     {
-        var findings = rules.Detect(current, historyNewestFirst.FirstOrDefault(), activeZones).ToList();
+        var findings = rules.Detect(current, previous, activeZones).ToList();
 
-        if (historyNewestFirst.Count + 1 >= MinPointsForModel)
+        var window = await windows.GetWindowAsync(current.VesselId, current.RecordedAt, cancellationToken);
+        if (TrackWindow.IsFull(window) && window[^1].Id == current.Id)
         {
             var vessel = await db.Vessels.AsNoTracking().FirstAsync(v => v.Id == current.VesselId, cancellationToken);
-            var verdict = await model.ScoreAsync(BuildRequest(vessel, current, historyNewestFirst), cancellationToken);
+            var verdict = await model.ScoreAsync(BuildRequest(vessel.Mmsi?.ToString() ?? vessel.Id.ToString(), vessel.DeclaredType, window), cancellationToken);
 
             if (verdict is null)
                 logger.LogDebug("Track model unavailable for vessel {VesselId}; rules only", current.VesselId);
@@ -42,16 +42,10 @@ public sealed class AnomalyScoringPipeline(
         return await CoalesceAsync(current.VesselId, findings, cancellationToken);
     }
 
-    private static TrackScoringRequest BuildRequest(Vessel vessel, VesselPositionEvent current, IReadOnlyList<VesselPositionEvent> history)
-    {
-        var points = history
-            .Reverse()
-            .Append(current)
+    public static TrackScoringRequest BuildRequest(string vesselRef, string? declaredType, IReadOnlyList<VesselPositionEvent> window) =>
+        new(vesselRef, declaredType, window
             .Select(p => new TrackPoint(p.RecordedAt, p.Position.Y, p.Position.X, p.SpeedKnots, p.HeadingDegrees))
-            .ToList();
-
-        return new TrackScoringRequest(vessel.Mmsi?.ToString() ?? vessel.Id.ToString(), vessel.DeclaredType, points);
-    }
+            .ToList());
 
     public static IEnumerable<DetectedAnomaly> Interpret(TrackModelVerdict verdict, Vessel vessel, IReadOnlyList<DetectedAnomaly> ruleFindings)
     {

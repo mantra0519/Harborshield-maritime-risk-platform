@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import httpx
 import numpy as np
 
-from harborshield_ml.config import PATHS
+from harborshield_ml.config import PATHS, TRACK
 from harborshield_ml.data.splits import split_by_vessel
 from harborshield_ml.data.windows import WindowSet
 from harborshield_ml.inject import INJECTORS
@@ -40,7 +40,8 @@ def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.2
 
     injected: dict[str, int] = {}
     positions = 0
-    now = time.time()
+    anchor = int(time.time()) // 3600 * 3600
+    bucket = TRACK.resample_minutes * 60
     headers = {"X-Api-Key": api_key}
 
     with httpx.Client(base_url=api, headers=headers, timeout=15) as client:
@@ -52,11 +53,12 @@ def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.2
                 track = INJECTORS[kind](track, rng)
                 injected[kind] = injected.get(kind, 0) + 1
 
-            track[:, 0] += now - track[-1, 0] - rng.uniform(0, 3600)
+            shift = anchor - track[-1, 0] - rng.uniform(0, 3600)
+            track[:, 0] += shift // bucket * bucket
             vessel_id = _register(client, mmsi, vessel_class(test.vessel_type[i]))
 
             for t, lat, lon, sog, cog in track:
-                key = hashlib.sha1(f"{mmsi}:{int(t)}".encode()).hexdigest()
+                key = hashlib.sha1(f"{anchor}:{mmsi}:{int(t)}".encode()).hexdigest()
                 response = _post(
                     client,
                     f"/api/vessels/{vessel_id}/positions",

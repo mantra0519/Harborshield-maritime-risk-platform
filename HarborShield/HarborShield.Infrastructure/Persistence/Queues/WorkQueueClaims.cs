@@ -27,7 +27,7 @@ public static class WorkQueueClaims
                 WHERE "ScreenedAt" IS NULL
                 ORDER BY "CreatedAt"
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR NO KEY UPDATE SKIP LOCKED
                 """)
             .ToListAsync(cancellationToken)).FirstOrDefault();
 

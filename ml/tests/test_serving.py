@@ -66,3 +66,30 @@ def test_ops_endpoints(client):
     assert "hsml_score_requests_total" in client.get("/metrics").text
     assert client.get("/v1/drift").json()["status"] == "insufficient_data"
     assert client.get("/v1/reports/figures/../manifest.json").status_code == 404
+
+
+def test_serving_buckets_match_training_resample():
+    pd = pytest.importorskip("pandas")
+    from harborshield_ml.data.clean import resample
+    from harborshield_ml.serving.model import _to_track
+    from harborshield_ml.serving.schemas import ScoreRequest
+
+    start = datetime(2026, 1, 1, 0, 3, 17, tzinfo=UTC)
+    stamps = [start + timedelta(seconds=37 * i) for i in range(300)]
+    points = [
+        {
+            "timestamp": t.isoformat(),
+            "latitude": 29.0 + i * 1e-4,
+            "longitude": -90.0,
+            "speed_knots": 10.0,
+            "course_degrees": 0.0,
+        }
+        for i, t in enumerate(stamps)
+    ]
+    served = _to_track(ScoreRequest(vessel_ref="1", declared_type=None, points=points))
+
+    frame = pd.DataFrame({"mmsi": 1, "ts": pd.to_datetime(stamps, utc=True), "lat": [p["latitude"] for p in points]})
+    trained = resample(frame, 5).tail(32)
+
+    assert len(served) == 32
+    assert served[:, 1].tolist() == trained["lat"].tolist()

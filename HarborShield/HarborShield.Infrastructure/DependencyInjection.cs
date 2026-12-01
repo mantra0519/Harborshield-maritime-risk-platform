@@ -1,4 +1,5 @@
 using HarborShield.Application.Common.Interfaces;
+using HarborShield.Application.Vessels.AnomalyDetection;
 using HarborShield.Application.Vessels.Sanctions;
 using HarborShield.Application.Vessels.TrackModel;
 using HarborShield.Infrastructure.Messaging;
@@ -28,6 +29,7 @@ public static class DependencyInjection
             }));
 
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<HarborShieldDbContext>());
+        services.AddScoped<ITrackWindowSource, TrackWindowSource>();
 
         services.AddHealthChecks()
             .AddNpgSql(GetConnectionString, name: "postgres", tags: ["ready"]);

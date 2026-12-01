@@ -138,7 +138,8 @@ def _to_track(request: ScoreRequest) -> np.ndarray:
     by_bucket: dict[int, list[float]] = {}
     for p in points:
         t = p.timestamp.timestamp()
-        by_bucket[int(t // bucket_seconds)] = [t, p.latitude, p.longitude, p.speed_knots, p.course_degrees % 360]
+        row = [t, p.latitude, p.longitude, p.speed_knots, p.course_degrees % 360]
+        by_bucket.setdefault(int(t // bucket_seconds), row)
     rows = [by_bucket[k] for k in sorted(by_bucket)][-TRACK.window_points :]
     if len(rows) < 2:
         rows = [

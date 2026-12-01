@@ -34,14 +34,13 @@ public sealed class AnomalyDetectionWorker(
 
         foreach (var current in claimed)
         {
-            var history = await db.VesselPositionEvents
+            var previous = await db.VesselPositionEvents
                 .AsNoTracking()
                 .Where(p => p.VesselId == current.VesselId && p.RecordedAt < current.RecordedAt)
                 .OrderByDescending(p => p.RecordedAt)
-                .Take(AnomalyScoringPipeline.HistoryWindow - 1)
-                .ToListAsync(cancellationToken);
+                .FirstOrDefaultAsync(cancellationToken);
 
-            var anomalies = await pipeline.ScoreAsync(current, history, activeZones, cancellationToken);
+            var anomalies = await pipeline.ScoreAsync(current, previous, activeZones, cancellationToken);
 
             foreach (var anomaly in anomalies)
             {
