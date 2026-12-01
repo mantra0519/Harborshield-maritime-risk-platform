@@ -30,7 +30,9 @@ def test_injection_rate_and_types_are_reproducible():
 
 
 def test_epoch_seconds_is_unit_safe():
-    import pandas as pd
+    import pytest
+
+    pd = pytest.importorskip("pandas")
 
     from harborshield_ml.data.windows import epoch_seconds
 

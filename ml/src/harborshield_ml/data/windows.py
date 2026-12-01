@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 
 from harborshield_ml.config import TRACK, TrackSpec
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 CHANNELS = ("t", "lat", "lon", "sog", "cog")
 
@@ -32,6 +35,8 @@ class WindowSet:
 
 
 def epoch_seconds(ts: pd.Series) -> np.ndarray:
+    import pandas as pd
+
     return ((ts - pd.Timestamp(0, tz="UTC")) / pd.Timedelta(seconds=1)).to_numpy(np.float64)
 
 
@@ -79,6 +84,8 @@ def build_windows(df: pd.DataFrame, spec: TrackSpec = TRACK, seed: int = 0) -> W
 
 
 def points_to_track(points: list[dict], spec: TrackSpec = TRACK) -> np.ndarray:
+    import pandas as pd
+
     frame = pd.DataFrame(points)
     frame["ts"] = pd.to_datetime(frame["timestamp"], utc=True)
     frame = frame.sort_values("ts").drop_duplicates("ts")
