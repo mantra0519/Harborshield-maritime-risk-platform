@@ -15,6 +15,9 @@ updates:
     groups:
       nuget-minor:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: uv
     directory: /ml
@@ -23,6 +26,9 @@ updates:
     groups:
       python-minor:
         update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
 
   - package-ecosystem: docker
     directories:
@@ -32,3 +38,6 @@ updates:
       - /HarborShield/HarborShield.Worker
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
