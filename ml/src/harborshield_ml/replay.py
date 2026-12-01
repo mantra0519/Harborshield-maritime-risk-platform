@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 import httpx
@@ -16,6 +17,9 @@ from harborshield_ml.labels import vessel_class
 FLAG_BY_MID = {range(338, 339): "US", range(366, 370): "US", range(316, 317): "CA", range(345, 346): "MX"}
 
 
+MOVEMENT_CASES = ("RouteDeviation", "TrackingGap", "BehaviouralAnomaly")
+
+
 @dataclass
 class ReplaySummary:
     vessels: int
@@ -23,7 +27,16 @@ class ReplaySummary:
     injected: dict[str, int]
 
 
-def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.25, seed: int = 11) -> ReplaySummary:
+@dataclass
+class PlannedTrack:
+    mmsi: int
+    declared_type: str | None
+    track: np.ndarray
+    tampering: str | None
+    offset_seconds: float
+
+
+def plan(vessels: int = 40, anomaly_share: float = 0.25, seed: int = 11) -> list[PlannedTrack]:
     rng = np.random.default_rng(seed)
     test = load_replay_tracks()
     labelled = np.array([vessel_class(c) is not None for c in test.vessel_type])
@@ -38,27 +51,33 @@ def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.2
         if len(picks) == vessels:
             break
 
-    injected: dict[str, int] = {}
-    positions = 0
+    planned = []
+    for i in picks:
+        track = test.tracks[i].copy()
+        tampering = None
+        if rng.random() < anomaly_share:
+            tampering = list(INJECTORS)[rng.integers(len(INJECTORS))]
+            track = INJECTORS[tampering](track, rng)
+        offset = rng.uniform(0, 3600)
+        planned.append(PlannedTrack(int(test.mmsi[i]), vessel_class(test.vessel_type[i]), track, tampering, offset))
+    return planned
+
+
+def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.25, seed: int = 11) -> ReplaySummary:
+    tracks = plan(vessels, anomaly_share, seed)
     anchor = int(time.time()) // 3600 * 3600
     bucket = TRACK.resample_minutes * 60
-    headers = {"X-Api-Key": api_key}
+    positions = 0
 
-    with httpx.Client(base_url=api, headers=headers, timeout=15) as client:
-        for i in picks:
-            mmsi = int(test.mmsi[i])
-            track = test.tracks[i].copy()
-            if rng.random() < anomaly_share:
-                kind = list(INJECTORS)[rng.integers(len(INJECTORS))]
-                track = INJECTORS[kind](track, rng)
-                injected[kind] = injected.get(kind, 0) + 1
-
-            shift = anchor - track[-1, 0] - rng.uniform(0, 3600)
+    with httpx.Client(base_url=api, headers={"X-Api-Key": api_key}, timeout=15) as client:
+        for planned in tracks:
+            track = planned.track.copy()
+            shift = anchor - track[-1, 0] - planned.offset_seconds
             track[:, 0] += shift // bucket * bucket
-            vessel_id = _register(client, mmsi, vessel_class(test.vessel_type[i]))
+            vessel_id = _register(client, planned.mmsi, planned.declared_type)
 
             for t, lat, lon, sog, cog in track:
-                key = hashlib.sha1(f"{anchor}:{mmsi}:{int(t)}".encode()).hexdigest()
+                key = hashlib.sha1(f"{anchor}:{planned.mmsi}:{int(t)}".encode()).hexdigest()
                 response = _post(
                     client,
                     f"/api/vessels/{vessel_id}/positions",
@@ -74,7 +93,45 @@ def replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.2
                 response.raise_for_status()
                 positions += 1
 
-    return ReplaySummary(len(picks), positions, injected)
+    injected = Counter(p.tampering for p in tracks if p.tampering)
+    return ReplaySummary(len(tracks), positions, dict(injected))
+
+
+def evaluate_replay(api: str, api_key: str, vessels: int = 40, anomaly_share: float = 0.25, seed: int = 11) -> dict:
+    truth = {p.mmsi: p.tampering for p in plan(vessels, anomaly_share, seed)}
+    with httpx.Client(base_url=api, headers={"X-Api-Key": api_key}, timeout=30) as client:
+        mmsi_by_id = {v["id"]: v.get("mmsi") for v in client.get("/api/vessels").raise_for_status().json()}
+        cases = client.get("/api/risk-cases").raise_for_status().json()
+
+    raised: dict[int, set[tuple[str, str]]] = {m: set() for m in truth}
+    for case in cases:
+        mmsi = mmsi_by_id.get(case["vesselId"])
+        if mmsi in raised:
+            raised[mmsi].add((case["source"], case["caseType"]))
+
+    tampered = {m for m, kind in truth.items() if kind}
+    clean = set(truth) - tampered
+    flagged = {m for m, found in raised.items() if any(t in MOVEMENT_CASES for _, t in found)}
+
+    detectors = sorted({d for found in raised.values() for d in found})
+    return {
+        "vessels": len(truth),
+        "tampered": len(tampered),
+        "clean": len(clean),
+        "tampered_raised": len(flagged & tampered),
+        "clean_flagged": len(flagged & clean),
+        "recall_by_tampering": {
+            kind: f"{sum(m in flagged for m, k in truth.items() if k == kind)}/{sum(k == kind for k in truth.values())}"
+            for kind in sorted({k for k in truth.values() if k})
+        },
+        "by_detector": {
+            f"{source}:{case_type}": {
+                "on_tampered": sum((source, case_type) in raised[m] for m in tampered),
+                "on_clean": sum((source, case_type) in raised[m] for m in clean),
+            }
+            for source, case_type in detectors
+        },
+    }
 
 
 DEMO_TRACKS = PATHS.raw.parents[1] / "demo" / "replay_tracks.npz"

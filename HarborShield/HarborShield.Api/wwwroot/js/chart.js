@@ -17,7 +17,7 @@
     const root = svg.append("g");
     const layers = Object.fromEntries(["graticule", "land", "zones", "tracks", "vessels", "labels"].map(n => [n, root.append("g").attr("class", `layer-${n}`)]));
 
-    const zoom = d3.zoom().scaleExtent([1, 40]).on("zoom", (event) => {
+    const zoom = d3.zoom().scaleExtent([0.1, 40]).on("zoom", (event) => {
         root.attr("transform", event.transform);
         layers.vessels.selectAll("path").attr("transform", d => d.transform + ` scale(${1 / event.transform.k})`);
         layers.tracks.selectAll("path").attr("stroke-width", null).style("stroke-width", `${1.2 / event.transform.k}px`);
@@ -27,12 +27,20 @@
 
     let projection;
 
+    function coreExtent(points) {
+        const lons = points.map(p => p[0]).sort(d3.ascending);
+        const lats = points.map(p => p[1]).sort(d3.ascending);
+        const pad = 1.5;
+        return [
+            [d3.quantileSorted(lons, 0.025) - pad, d3.quantileSorted(lats, 0.025) - pad],
+            [d3.quantileSorted(lons, 0.975) + pad, d3.quantileSorted(lats, 0.975) + pad]
+        ];
+    }
+
     function fit(data, width, height) {
-        const points = data.vessels.flatMap(v => v.track.map(p => [p[0], p[1]]));
-        const extent = points.length
-            ? { type: "MultiPoint", coordinates: points }
-            : { type: "MultiPoint", coordinates: [[-125, 24], [-66, 49]] };
-        return d3.geoMercator().fitExtent([[40, 40], [width - 40, height - 40]], extent);
+        const points = data.vessels.map(v => v.track[v.track.length - 1]);
+        const corners = points.length >= 2 ? coreExtent(points) : [[-125, 24], [-66, 49]];
+        return d3.geoMercator().fitExtent([[40, 40], [width - 40, height - 40]], { type: "MultiPoint", coordinates: corners });
     }
 
     function updateScale(k) {

@@ -6,7 +6,9 @@
 
 	reverse_proxy api:8080 {
 		health_uri /alive
-		health_interval 15s
+		health_interval 5s
+		lb_try_duration 20s
+		lb_try_interval 500ms
 	}
 
 	header {

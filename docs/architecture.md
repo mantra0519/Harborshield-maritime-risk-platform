@@ -184,6 +184,7 @@ The Api exposes `/mcp` (streamable HTTP, stateless, behind the same API-key auth
 | Customer endpoint down for hours | Exponential backoff up to 1 h, dead-letter after 8 attempts, manual replay |
 | Client retries a POST | Idempotent replay; no duplicate positions |
 | Notification connection drops | Listener reconnects with backoff; workers fall back to a 30 s poll |
+| API container restarts (deploy, crash) | Caddy holds and retries requests for up to 20 s and probes `/alive` every 5 s; a restart test returned 30 of 30 requests with 200 and none over 1 s |
 | Deploy produces an unhealthy API | `deploy.sh` polls `/health` through Caddy for 150 s, then redeploys the previous image tag and fails the pipeline |
 | Base image or apt repository retired | `images` builds every Dockerfile on each PR, so the break shows up before merge; Dependabot proposes base image updates weekly |
 

@@ -5,6 +5,8 @@
     var stats = Model.Chart.Stats;
 }
 
+<p class="lead">Ships broadcast their position over AIS. HarborShield checks every report against hard rules and a trained track model, and opens a notice with the evidence when a vessel's movement looks wrong. The traffic below is real AIS from January 2023 replayed into the present, with tampering injected into a quarter of the vessels so that detection can be measured.</p>
+
 <dl class="legend-strip">
     <div><dt>Vessels tracked</dt><dd>@stats.Vessels</dd></div>
     <div><dt>Positions, last 24 h</dt><dd>@stats.PositionsLast24H.ToString("N0")</dd></div>
@@ -43,7 +45,7 @@
                         <div class="notice__no">@((i + 1).ToString("D3"))</div>
                         <div>
                             <div class="notice__title">
-                                <a asp-page="/RiskCases/Details" asp-route-id="@c.Id">@SplitWords(c.CaseType)</a>
+                                <a asp-page="/RiskCases/Details" asp-route-id="@c.Id">@CaseLabels.For(c.CaseType)</a>
                                 <span class="sev sev-@c.Severity">@c.Severity</span>
                             </div>
                             <div class="notice__body">@c.VesselName: @c.Headline</div>
@@ -62,7 +64,3 @@
     <script src="~/js/chart.js" asp-append-version="true"></script>
 }
 
-@functions {
-    private static string SplitWords(string pascal) =>
-        System.Text.RegularExpressions.Regex.Replace(pascal, "(?<=[a-z])([A-Z])", " $1");
-}

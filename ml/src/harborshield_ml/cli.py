@@ -34,6 +34,18 @@ def replay(
 
 
 @app.command()
+def replay_eval(
+    api: str = typer.Option("http://localhost:8080"),
+    api_key: str = typer.Option(..., envvar="HARBORSHIELD_API_KEY"),
+    vessels: int = 40,
+    anomaly_share: float = 0.25,
+) -> None:
+    from harborshield_ml.replay import evaluate_replay
+
+    typer.echo(json.dumps(evaluate_replay(api, api_key, vessels, anomaly_share), indent=2))
+
+
+@app.command()
 def demo_tracks(vessels: int = 400) -> None:
     from harborshield_ml.replay import export_demo_tracks
 
