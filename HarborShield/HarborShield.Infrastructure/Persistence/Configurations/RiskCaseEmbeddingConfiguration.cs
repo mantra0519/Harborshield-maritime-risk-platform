@@ -7,7 +7,6 @@ namespace HarborShield.Infrastructure.Persistence.Configurations;
 
 public class RiskCaseEmbeddingConfiguration : IEntityTypeConfiguration<RiskCaseEmbedding>
 {
-    // bge-small-en-v1.5 produces 384-dimensional embeddings.
     public const int EmbeddingDimensions = 384;
 
     public void Configure(EntityTypeBuilder<RiskCaseEmbedding> builder)

@@ -1,3 +1,4 @@
+using HarborShield.Application.Vessels;
 using HarborShield.Application.Common.Exceptions;
 using HarborShield.Application.Common.Interfaces;
 using HarborShield.Contracts.Vessels;
@@ -17,11 +18,11 @@ public class RegisterVesselCommandHandler(IApplicationDbContext db) : IRequestHa
         if (alreadyExists)
             throw new ConflictException($"A vessel with IMO number '{request.ImoNumber}' is already registered.");
 
-        var vessel = Vessel.Create(request.ImoNumber, request.Name, request.FlagCountry);
+        var vessel = Vessel.Create(request.ImoNumber, request.Name, request.FlagCountry, request.DeclaredType, request.Mmsi);
 
         db.Vessels.Add(vessel);
         await db.SaveChangesAsync(cancellationToken);
 
-        return new VesselResponse(vessel.Id, vessel.ImoNumber, vessel.Name, vessel.FlagCountry, vessel.CreatedAt);
+        return vessel.ToResponse();
     }
 }

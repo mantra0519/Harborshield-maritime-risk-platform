@@ -1,0 +1,21 @@
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	@internal path /metrics* /alive* /health*
+	respond @internal 404
+
+	reverse_proxy api:8080 {
+		health_uri /alive
+		health_interval 15s
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

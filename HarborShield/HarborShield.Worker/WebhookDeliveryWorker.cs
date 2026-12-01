@@ -1,103 +1,92 @@
 using System.Text;
-using HarborShield.Application.Common.Interfaces;
 using HarborShield.Application.Common.Security;
-using HarborShield.Domain.Webhooks;
 using HarborShield.Infrastructure.ExternalServices;
+using HarborShield.Infrastructure.Messaging;
+using HarborShield.Infrastructure.Persistence;
+using HarborShield.Infrastructure.Persistence.Queues;
+using HarborShield.Infrastructure.Telemetry;
+using HarborShield.Worker.Processing;
 using Microsoft.EntityFrameworkCore;
 
 namespace HarborShield.Worker;
 
-/// <summary>
-/// Polls pending webhook deliveries and POSTs each as an HMAC-SHA256-signed payload to its
-/// registered customer endpoint. Retry/timeout is handled by the "WebhookDelivery" resilience
-/// pipeline; deliveries that keep failing past WebhookDelivery.MaxAttempts stop being retried.
-/// </summary>
-public class WebhookDeliveryWorker(
+public sealed class WebhookDeliveryWorker(
     IServiceScopeFactory scopeFactory,
+    WorkSignal signal,
     IHttpClientFactory httpClientFactory,
-    ILogger<WebhookDeliveryWorker> logger) : BackgroundService
+    TimeProvider clock,
+    ILogger<WebhookDeliveryWorker> logger) : QueueWorker(scopeFactory, signal, logger)
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
     private const int BatchSize = 20;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override string Channel => WorkChannels.Webhooks;
+    protected override TimeSpan IdlePollInterval => TimeSpan.FromSeconds(10);
+
+    protected override async Task<int> ProcessBatchAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await DeliverPendingWebhooksAsync(stoppingToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error while delivering webhooks.");
-            }
+        var db = services.GetRequiredService<HarborShieldDbContext>();
 
-            await Task.Delay(PollInterval, stoppingToken);
-        }
-    }
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-    private async Task DeliverPendingWebhooksAsync(CancellationToken cancellationToken)
-    {
-        using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
+        var due = await db.ClaimDueWebhookDeliveriesAsync(clock.GetUtcNow(), BatchSize, cancellationToken);
+        if (due.Count == 0)
+            return 0;
 
-        var pending = await db.WebhookDeliveries
-            .Where(d => d.Status == WebhookDeliveryStatus.Pending)
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
-        if (pending.Count == 0)
-            return;
-
-        var endpointIds = pending.Select(d => d.WebhookEndpointId).Distinct().ToList();
+        var endpointIds = due.Select(d => d.WebhookEndpointId).Distinct().ToList();
         var endpoints = await db.WebhookEndpoints
+            .AsNoTracking()
             .Where(w => endpointIds.Contains(w.Id))
             .ToDictionaryAsync(w => w.Id, cancellationToken);
 
-        var httpClient = httpClientFactory.CreateClient(WebhookDeliveryHttpClientName.Name);
+        var http = httpClientFactory.CreateClient(WebhookDeliveryHttpClientName.Name);
 
-        foreach (var delivery in pending)
+        await Parallel.ForEachAsync(due, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancellationToken }, async (delivery, ct) =>
         {
             if (!endpoints.TryGetValue(delivery.WebhookEndpointId, out var endpoint) || !endpoint.IsActive)
             {
-                delivery.RecordFailedAttempt("Webhook endpoint no longer exists or is inactive.");
-                continue;
+                delivery.DeadLetter("Endpoint removed or deactivated.", clock.GetUtcNow());
+                return;
             }
 
-            var signature = HmacSigner.ComputeSignature(endpoint.Secret, delivery.PayloadJson);
-
-            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, endpoint.Url)
+            var timestamp = clock.GetUtcNow().ToUnixTimeSeconds().ToString();
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint.Url)
             {
                 Content = new StringContent(delivery.PayloadJson, Encoding.UTF8, "application/json")
             };
-            httpRequest.Headers.Add("X-HarborShield-Signature", signature);
-            httpRequest.Headers.Add("X-HarborShield-Event", delivery.EventType);
-            httpRequest.Headers.Add("X-HarborShield-Delivery-Id", delivery.Id.ToString());
+            request.Headers.Add("X-HarborShield-Signature", HmacSigner.ComputeSignature(endpoint.Secret, $"{timestamp}.{delivery.PayloadJson}"));
+            request.Headers.Add("X-HarborShield-Timestamp", timestamp);
+            request.Headers.Add("X-HarborShield-Event", delivery.EventType);
+            request.Headers.Add("X-HarborShield-Delivery-Id", delivery.Id.ToString());
 
             try
             {
-                var response = await httpClient.SendAsync(httpRequest, cancellationToken);
-
+                using var response = await http.SendAsync(request, ct);
                 if (response.IsSuccessStatusCode)
                 {
-                    delivery.MarkDelivered();
-                    logger.LogInformation(
-                        "Delivered webhook {DeliveryId} ({EventType}) to {CustomerName}",
-                        delivery.Id, delivery.EventType, endpoint.CustomerName);
+                    delivery.MarkDelivered(clock.GetUtcNow());
+                    HarborShieldMetrics.WebhookOutcomes.Add(1, new KeyValuePair<string, object?>("outcome", "delivered"));
+                    return;
                 }
-                else
-                {
-                    delivery.RecordFailedAttempt($"Endpoint responded with {(int)response.StatusCode}.");
-                }
+
+                Fail(delivery, $"HTTP {(int)response.StatusCode}");
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
-                delivery.RecordFailedAttempt(ex.Message);
-                logger.LogWarning(ex, "Failed to deliver webhook {DeliveryId} to {CustomerName}", delivery.Id, endpoint.CustomerName);
+                Fail(delivery, ex.GetType().Name);
             }
-        }
+        });
 
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return due.Count;
+    }
+
+    private void Fail(Domain.Webhooks.WebhookDelivery delivery, string error)
+    {
+        delivery.RecordFailedAttempt(error, clock.GetUtcNow(), Random.Shared.NextDouble());
+        var outcome = delivery.Status == Domain.Webhooks.WebhookDeliveryStatus.DeadLettered ? "dead_lettered" : "retry_scheduled";
+        HarborShieldMetrics.WebhookOutcomes.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
+        logger.LogWarning("Webhook {DeliveryId} attempt {Attempt} failed: {Error} ({Outcome})", delivery.Id, delivery.Attempts, error, outcome);
     }
 }

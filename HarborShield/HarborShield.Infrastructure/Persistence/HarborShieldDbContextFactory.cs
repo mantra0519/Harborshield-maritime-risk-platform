@@ -3,10 +3,6 @@ using Microsoft.EntityFrameworkCore.Design;
 
 namespace HarborShield.Infrastructure.Persistence;
 
-/// <summary>
-/// Lets `dotnet ef migrations` run against this project directly (no Api startup wiring needed).
-/// Uses the same local dev credentials as docker-compose.yml.
-/// </summary>
 public class HarborShieldDbContextFactory : IDesignTimeDbContextFactory<HarborShieldDbContext>
 {
     public HarborShieldDbContext CreateDbContext(string[] args)

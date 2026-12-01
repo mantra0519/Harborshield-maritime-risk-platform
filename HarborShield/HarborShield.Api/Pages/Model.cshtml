@@ -1,0 +1,105 @@
+@page
+@model ModelModel
+@using System.Text.Json
+@{
+    ViewData["Title"] = "HarborShield · Model log";
+    string Pct(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble().ToString("P1") : "–";
+    string Num(JsonElement e, string name, string fmt = "0.000") => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble().ToString(fmt) : "–";
+}
+
+@if (Model.Card is not JsonElement card || !card.TryGetProperty("metrics", out var metrics) || metrics.ValueKind != JsonValueKind.Object)
+{
+    <section class="sheet"><section class="wide"><h2>Model log</h2><p class="empty">The track-model service is not reachable. Rule-based detection keeps running without it.</p></section></section>
+}
+else
+{
+    var anomaly = metrics.GetProperty("anomaly");
+    var test = anomaly.GetProperty("test");
+    var chosen = anomaly.GetProperty("selection").GetProperty("chosen").GetString();
+    var vt = metrics.GetProperty("vessel_type");
+    var vtChosen = vt.GetProperty("selection").GetProperty("chosen").GetString()!;
+    var data = metrics.GetProperty("data");
+
+    <div class="sheet">
+        <section class="wide">
+            <h2>Model log · @card.GetProperty("version").GetString()</h2>
+            <p class="prose">
+                Trained on @data.GetProperty("windows").GetInt32().ToString("N0") track windows from
+                @data.GetProperty("vessels").GetInt32().ToString("N0") vessels (three days of US coastal AIS). Splits are by vessel, so no ship
+                appears in both training and test. Anomaly detectors are scored on held-out vessels with 10% of windows altered by four kinds of
+                synthetic tampering; thresholds are fixed on the validation split at a 2% false-alarm budget. All numbers below come from
+                the exported ONNX graphs, the same files the service runs.
+            </p>
+        </section>
+
+        <section class="wide">
+            <h2>Anomaly detection, held-out vessels</h2>
+            <table class="ledger">
+                <thead><tr><th>Detector</th><th>Precision</th><th>Recall</th><th>F1</th><th>PR-AUC</th><th>False alarms</th><th>Jump</th><th>Dark gap</th><th>Speed spoof</th><th>Erratic</th></tr></thead>
+                <tbody>
+                    @foreach (var name in new[] { "rules", "iforest", "autoencoder", "rules_or_iforest", "rules_or_autoencoder" })
+                    {
+                        if (!test.TryGetProperty(name, out var r)) { continue; }
+                        var byType = r.GetProperty("recall_by_type");
+                        <tr class="@(name == chosen || name == $"rules_or_{chosen}" ? "is-best" : "")">
+                            <td>@name.Replace("_", " ")</td>
+                            <td>@Pct(r, "precision")</td><td>@Pct(r, "recall")</td><td>@Num(r, "f1")</td><td>@Num(r, "pr_auc")</td>
+                            <td>@Pct(r, "false_positive_rate")</td>
+                            <td>@Pct(byType, "position_jump")</td><td>@Pct(byType, "dark_gap")</td><td>@Pct(byType, "speed_spoof")</td><td>@Pct(byType, "erratic_course")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <p class="prose" style="margin-top:10px">Shipped: <strong>@chosen</strong>, picked on validation PR-AUC. In production it runs alongside the rules, which stay authoritative for hard limits such as restricted areas.</p>
+        </section>
+
+        <section>
+            <figure class="plate"><img src="/Model?handler=Figure&name=anomaly_pr_curves.png" alt="Precision-recall curves" loading="lazy" /><figcaption>Precision–recall on held-out vessels; dots mark the deployed thresholds.</figcaption></figure>
+        </section>
+        <section>
+            <figure class="plate"><img src="/Model?handler=Figure&name=anomaly_recall_by_type.png" alt="Recall by tampering type" loading="lazy" /><figcaption>Recall by tampering type.</figcaption></figure>
+        </section>
+
+        <section>
+            <h2>Vessel type from movement</h2>
+            <table class="ledger">
+                <thead><tr><th>Model</th><th>Macro F1</th><th>Balanced acc.</th><th>Vessel-level F1</th><th>ECE</th></tr></thead>
+                <tbody>
+                    @foreach (var name in new[] { "hgb", "gru" })
+                    {
+                        var r = vt.GetProperty(name).GetProperty("test");
+                        <tr class="@(name == vtChosen ? "is-best" : "")">
+                            <td>@(name == "hgb" ? "gradient boosting, 17 features" : "bi-GRU on raw sequence")</td>
+                            <td>@Num(r, "window_macro_f1")</td><td>@Num(r, "window_balanced_accuracy")</td><td>@Num(r, "vessel_macro_f1")</td><td>@Num(r, "expected_calibration_error")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <p class="prose" style="margin-top:10px">Identity-mismatch notices are only raised above 80% confidence and only while the vessel is underway.</p>
+        </section>
+        <section>
+            <figure class="plate"><img src="/Model?handler=Figure&name=vessel_type_confusion.png" alt="Confusion matrix" loading="lazy" /><figcaption>Row-normalised confusion matrix, deployed classifier, test vessels.</figcaption></figure>
+        </section>
+
+        <section class="wide">
+            <h2>Live drift</h2>
+            @if (Model.Drift is JsonElement drift && drift.GetProperty("features").GetArrayLength() > 0)
+            {
+                <p class="prose">Population stability index of live inputs against the training distribution (last @drift.GetProperty("window_size").GetInt32() scored tracks). Status: <strong>@drift.GetProperty("status").GetString()</strong>.</p>
+                <table class="ledger">
+                    <thead><tr><th>Feature</th><th>PSI</th><th>Status</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in drift.GetProperty("features").EnumerateArray().OrderByDescending(f => f.GetProperty("psi").GetDouble()).Take(8))
+                        {
+                            <tr><td>@f.GetProperty("feature").GetString()!.Replace("_", " ")</td><td>@f.GetProperty("psi").GetDouble().ToString("0.000")</td><td>@f.GetProperty("status").GetString()</td></tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            else
+            {
+                <p class="empty">Not enough live traffic scored yet to compare against training data (needs 200 tracks).</p>
+            }
+        </section>
+    </div>
+}

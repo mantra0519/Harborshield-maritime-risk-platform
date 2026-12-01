@@ -15,7 +15,7 @@ public class ListVesselsQueryHandler(IApplicationDbContext db) : IRequestHandler
             .ToListAsync(cancellationToken);
 
         return vessels
-            .Select(v => new VesselResponse(v.Id, v.ImoNumber, v.Name, v.FlagCountry, v.CreatedAt))
+            .Select(v => new VesselResponse(v.Id, v.ImoNumber, v.Name, v.FlagCountry, v.DeclaredType, v.Mmsi, v.CreatedAt))
             .ToList();
     }
 }

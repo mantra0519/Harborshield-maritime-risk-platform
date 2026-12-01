@@ -16,13 +16,14 @@ public static class DependencyInjection
 
         services.AddMediator(options =>
         {
-            // Handlers depend on IApplicationDbContext, which is scoped - handlers must be too.
             options.ServiceLifetime = ServiceLifetime.Scoped;
             options.PipelineBehaviors = [typeof(ValidationBehavior<,>)];
         });
 
         services.AddValidatorsFromAssembly(assembly);
+        services.AddSingleton(TimeProvider.System);
         services.AddSingleton<VesselAnomalyDetector>();
+        services.AddScoped<AnomalyScoringPipeline>();
         services.AddScoped<WebhookDeliveryEnqueuer>();
 
         return services;

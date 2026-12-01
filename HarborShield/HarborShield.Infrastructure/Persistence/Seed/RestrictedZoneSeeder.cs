@@ -10,21 +10,30 @@ public static class RestrictedZoneSeeder
     private static readonly GeometryFactory GeometryFactory =
         NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
 
+    private static readonly (string Name, double MinLon, double MinLat, double MaxLon, double MaxLat)[] Zones =
+    [
+        ("Gulf of Aden High-Risk Corridor", 43, 11, 49, 14.5),
+        ("Exercise Area Juliet (simulated), Gulf of Mexico", -91.6, 27.6, -90.4, 28.4),
+        ("Security Zone Sierra (simulated), Southern California Bight", -119.2, 33.1, -118.6, 33.5),
+        ("Closure Area Kilo (simulated), Mid-Atlantic", -73.6, 38.9, -72.9, 39.4)
+    ];
+
     public static async Task SeedAsync(HarborShieldDbContext db, CancellationToken cancellationToken = default)
     {
-        if (await db.RestrictedZones.AnyAsync(cancellationToken))
-            return;
+        var existing = await db.RestrictedZones.Select(z => z.Name).ToListAsync(cancellationToken);
 
-        var gulfOfAden = GeometryFactory.CreatePolygon(
-        [
-            new Coordinate(43, 11),
-            new Coordinate(49, 11),
-            new Coordinate(49, 14.5),
-            new Coordinate(43, 14.5),
-            new Coordinate(43, 11)
-        ]);
-
-        db.RestrictedZones.Add(RestrictedZone.Create("Gulf of Aden High-Risk Corridor", gulfOfAden));
+        foreach (var (name, minLon, minLat, maxLon, maxLat) in Zones.Where(z => !existing.Contains(z.Name)))
+        {
+            var box = GeometryFactory.CreatePolygon(
+            [
+                new Coordinate(minLon, minLat),
+                new Coordinate(maxLon, minLat),
+                new Coordinate(maxLon, maxLat),
+                new Coordinate(minLon, maxLat),
+                new Coordinate(minLon, minLat)
+            ]);
+            db.RestrictedZones.Add(RestrictedZone.Create(name, box));
+        }
 
         await db.SaveChangesAsync(cancellationToken);
     }

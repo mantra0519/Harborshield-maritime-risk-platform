@@ -1,3 +1,4 @@
+using HarborShield.Application.Vessels;
 using HarborShield.Application.Common.Exceptions;
 using HarborShield.Application.Common.Interfaces;
 using HarborShield.Contracts.Vessels;
@@ -18,6 +19,6 @@ public class GetVesselByIdQueryHandler(IApplicationDbContext db) : IRequestHandl
         if (vessel is null)
             throw new NotFoundException(nameof(Vessel), request.VesselId);
 
-        return new VesselResponse(vessel.Id, vessel.ImoNumber, vessel.Name, vessel.FlagCountry, vessel.CreatedAt);
+        return vessel.ToResponse();
     }
 }

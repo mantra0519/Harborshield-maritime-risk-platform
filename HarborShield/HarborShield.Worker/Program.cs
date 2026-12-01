@@ -1,10 +1,10 @@
 using HarborShield.Application;
 using HarborShield.Application.RiskCases.Copilot;
 using HarborShield.Infrastructure;
+using HarborShield.Infrastructure.Messaging;
 using HarborShield.Infrastructure.Persistence;
 using HarborShield.Infrastructure.Persistence.Seed;
 using HarborShield.RiskCopilot;
-using Microsoft.EntityFrameworkCore;
 using Serilog;
 
 namespace HarborShield.Worker;
@@ -26,27 +26,29 @@ public class Program
         builder.Services.AddInfrastructure(builder.Configuration);
         builder.Services.AddRiskCopilot(builder.Configuration);
 
+        builder.Services.AddHostedService<PostgresNotificationListener>();
         builder.Services.AddHostedService<AnomalyDetectionWorker>();
         builder.Services.AddHostedService<SanctionsScreeningWorker>();
         builder.Services.AddHostedService<WebhookDeliveryWorker>();
         builder.Services.AddHostedService<RiskCaseEmbeddingWorker>();
+        builder.Services.AddHostedService<IdempotencyJanitor>();
 
         var host = builder.Build();
 
-        using (var scope = host.Services.CreateScope())
+        await using (var scope = host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HarborShieldDbContext>();
+            var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+
+            await DatabaseMigrator.MigrateAsync(db, logger);
             await RestrictedZoneSeeder.SeedAsync(db);
 
-            var explainer = scope.ServiceProvider.GetRequiredService<IRiskCaseExplainer>();
-            var seedLogger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
-            await DemoDataSeeder.SeedAsync(db, explainer, seedLogger);
-
-            // Worker never generates explanations again after seeding (only RiskCaseEmbeddingWorker
-            // runs continuously, and it only needs the much smaller embedding model) - free the
-            // generation model's memory instead of holding it for the rest of this process's life.
-            var modelProvider = scope.ServiceProvider.GetRequiredService<ModelWeightsProvider>();
-            await modelProvider.UnloadGenerationWeightsAsync();
+            if (builder.Configuration.GetValue("Seed:DemoData", true))
+            {
+                var explainer = scope.ServiceProvider.GetRequiredService<IRiskCaseExplainer>();
+                await DemoDataSeeder.SeedAsync(db, explainer, logger);
+                await scope.ServiceProvider.GetRequiredService<ModelWeightsProvider>().UnloadGenerationWeightsAsync();
+            }
         }
 
         await host.RunAsync();

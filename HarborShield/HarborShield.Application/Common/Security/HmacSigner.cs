@@ -24,4 +24,16 @@ public static class HmacSigner
             Encoding.UTF8.GetBytes(expected),
             Encoding.UTF8.GetBytes(signature));
     }
+
+    public static bool VerifyTimestamped(string secret, string payload, string timestamp, string signature, DateTimeOffset now, TimeSpan tolerance)
+    {
+        if (!long.TryParse(timestamp, out var unixSeconds))
+            return false;
+
+        var age = now - DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
+        if (age.Duration() > tolerance)
+            return false;
+
+        return Verify(secret, $"{timestamp}.{payload}", signature);
+    }
 }

@@ -1,5 +1,6 @@
 using HarborShield.Application.Cargo.Commands.SubmitCargoManifest;
 using HarborShield.Contracts.Cargo;
+using HarborShield.Api.Idempotency;
 using Mediator;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -14,6 +15,7 @@ namespace HarborShield.Api.Controllers;
 public class CargoManifestsController(IMediator mediator) : ControllerBase
 {
     [HttpPost]
+    [Idempotent]
     [ProducesResponseType<CargoManifestResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<CargoManifestResponse>> Submit(
         Guid vesselId,

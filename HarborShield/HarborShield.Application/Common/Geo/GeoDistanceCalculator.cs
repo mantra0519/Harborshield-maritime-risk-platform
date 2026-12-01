@@ -4,7 +4,6 @@ public static class GeoDistanceCalculator
 {
     private const double EarthRadiusKm = 6371.0;
 
-    /// <summary>Great-circle distance between two lat/lon points, in kilometers (Haversine formula).</summary>
     public static double HaversineKm(double lat1, double lon1, double lat2, double lon2)
     {
         var dLat = DegreesToRadians(lat2 - lat1);

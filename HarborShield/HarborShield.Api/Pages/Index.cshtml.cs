@@ -1,22 +1,23 @@
-using HarborShield.Application.RiskCases.Queries.ListRiskCases;
-using HarborShield.Application.Vessels.Queries.ListVessels;
-using HarborShield.Contracts.RiskCases;
-using HarborShield.Contracts.Vessels;
+using HarborShield.Application.Chart;
+using HarborShield.Contracts.Chart;
 using Mediator;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace HarborShield.Api.Pages;
 
 public class IndexModel(IMediator mediator) : PageModel
 {
-    public IReadOnlyList<VesselResponse> Vessels { get; private set; } = [];
-    public IReadOnlyList<RiskCaseResponse> RiskCases { get; private set; } = [];
-    public IReadOnlyDictionary<Guid, string> VesselNames { get; private set; } = new Dictionary<Guid, string>();
+    public ChartResponse Chart { get; private set; } = default!;
 
     public async Task OnGetAsync(CancellationToken cancellationToken)
     {
-        Vessels = await mediator.Send(new ListVesselsQuery(), cancellationToken);
-        RiskCases = await mediator.Send(new ListRiskCasesQuery(null), cancellationToken);
-        VesselNames = Vessels.ToDictionary(v => v.Id, v => v.Name);
+        Chart = await mediator.Send(new GetChartQuery(), cancellationToken);
+    }
+
+    public async Task<IActionResult> OnGetDataAsync(CancellationToken cancellationToken)
+    {
+        Response.Headers.CacheControl = "no-store";
+        return new JsonResult(await mediator.Send(new GetChartQuery(), cancellationToken));
     }
 }

@@ -15,6 +15,9 @@ public class VesselConfiguration : IEntityTypeConfiguration<Vessel>
         builder.Property(v => v.Name).HasMaxLength(200).IsRequired();
         builder.Property(v => v.FlagCountry).HasMaxLength(100).IsRequired();
 
+        builder.Property(v => v.DeclaredType).HasMaxLength(40);
+
         builder.HasIndex(v => v.ImoNumber).IsUnique();
+        builder.HasIndex(v => v.Mmsi).IsUnique().HasFilter("\"Mmsi\" IS NOT NULL");
     }
 }

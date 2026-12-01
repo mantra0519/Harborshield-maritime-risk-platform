@@ -6,13 +6,6 @@ using WireMock.ResponseBuilders;
 
 namespace HarborShield.IntegrationTests.Sanctions;
 
-/// <summary>
-/// Exercises the actual resilience pipeline (retry/timeout) configured in Infrastructure's
-/// DependencyInjection, against a real HTTP mock rather than asserting on Polly config values.
-/// Both scenarios run in one test method deliberately: the circuit breaker's rolling failure
-/// window is shared across the whole class fixture, and splitting this into two test methods
-/// makes the (harmless, single) injected failure in one test trip the breaker for the other.
-/// </summary>
 public class SanctionsScreeningClientTests(HarborShieldApiFactory factory) : IClassFixture<HarborShieldApiFactory>
 {
     [Fact]

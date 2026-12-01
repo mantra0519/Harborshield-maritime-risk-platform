@@ -16,7 +16,6 @@ public class GeoDistanceCalculatorTests
     [Fact]
     public void HaversineKm_KnownDistance_MatchesExpectedWithinTolerance()
     {
-        // Panama City (~9.0, -79.5) to a point roughly 111km due north (1 degree latitude).
         var distance = GeoDistanceCalculator.HaversineKm(9.0, -79.5, 10.0, -79.5);
 
         distance.Should().BeApproximately(111.0, 1.0);

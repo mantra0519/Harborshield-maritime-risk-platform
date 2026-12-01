@@ -1,6 +1,7 @@
 using HarborShield.Application.Webhooks.Commands.RegisterWebhookEndpoint;
 using HarborShield.Application.Webhooks.Queries.GetWebhookEndpointById;
 using HarborShield.Contracts.Webhooks;
+using HarborShield.Api.Idempotency;
 using Mediator;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -15,6 +16,7 @@ namespace HarborShield.Api.Controllers;
 public class WebhookEndpointsController(IMediator mediator) : ControllerBase
 {
     [HttpPost]
+    [Idempotent]
     [ProducesResponseType<WebhookEndpointResponse>(StatusCodes.Status201Created)]
     public async Task<ActionResult<WebhookEndpointResponse>> Register(
         [FromBody] RegisterWebhookEndpointRequest request,

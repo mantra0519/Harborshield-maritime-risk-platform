@@ -1,90 +1,74 @@
-using HarborShield.Application.Common.Interfaces;
 using HarborShield.Application.RiskCases.Commands.CreateRiskCase;
 using HarborShield.Application.Vessels.Sanctions;
 using HarborShield.Domain.RiskCases;
+using HarborShield.Infrastructure.Messaging;
+using HarborShield.Infrastructure.Persistence;
+using HarborShield.Infrastructure.Persistence.Queues;
+using HarborShield.Worker.Processing;
 using Mediator;
-using Microsoft.EntityFrameworkCore;
+using Polly.CircuitBreaker;
 
 namespace HarborShield.Worker;
 
-/// <summary>
-/// Polls newly-registered vessels and screens them against the sanctions/ownership vendor.
-/// Runs independently of anomaly detection since it's driven by vessel registration, not
-/// position events.
-/// </summary>
-public class SanctionsScreeningWorker(
+public sealed class SanctionsScreeningWorker(
     IServiceScopeFactory scopeFactory,
-    ILogger<SanctionsScreeningWorker> logger) : BackgroundService
+    WorkSignal signal,
+    ILogger<SanctionsScreeningWorker> logger) : QueueWorker(scopeFactory, signal, logger)
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
-    private const int BatchSize = 20;
+    private const int MaxPerBatch = 20;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override string Channel => WorkChannels.Vessels;
+
+    protected override async Task<int> ProcessBatchAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        var db = services.GetRequiredService<HarborShieldDbContext>();
+        var client = services.GetRequiredService<ISanctionsScreeningClient>();
+        var mediator = services.GetRequiredService<IMediator>();
+
+        var screened = 0;
+
+        while (screened < MaxPerBatch)
         {
-            try
-            {
-                await ScreenUnscreenedVesselsAsync(stoppingToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error while screening vessels against the sanctions vendor.");
-            }
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-            await Task.Delay(PollInterval, stoppingToken);
-        }
-    }
+            var vessel = await db.ClaimUnscreenedVesselAsync(cancellationToken);
+            if (vessel is null)
+                break;
 
-    private async Task ScreenUnscreenedVesselsAsync(CancellationToken cancellationToken)
-    {
-        using var scope = scopeFactory.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IApplicationDbContext>();
-        var sanctionsClient = scope.ServiceProvider.GetRequiredService<ISanctionsScreeningClient>();
-        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
-
-        var unscreened = await db.Vessels
-            .Where(v => v.ScreenedAt == null)
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
-        foreach (var vessel in unscreened)
-        {
             SanctionsScreeningResult result;
             try
             {
-                result = await sanctionsClient.ScreenAsync(
-                    new SanctionsScreeningRequest(vessel.Name, vessel.FlagCountry),
-                    cancellationToken);
+                result = await client.ScreenAsync(new SanctionsScreeningRequest(vessel.Name, vessel.FlagCountry), cancellationToken);
             }
-            catch (Exception ex)
+            catch (BrokenCircuitException)
             {
-                // Leave ScreenedAt null so this vessel is retried next cycle instead of
-                // silently skipped, and don't let one vendor outage kill the whole batch.
-                logger.LogWarning(ex, "Sanctions vendor unavailable for vessel {VesselId}; will retry next cycle.", vessel.Id);
-                continue;
+                logger.LogWarning("Sanctions vendor circuit is open; pausing screening");
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Sanctions vendor failed for vessel {VesselId}; will retry", vessel.Id);
+                break;
             }
 
             if (result.IsMatch)
             {
-                var command = new CreateRiskCaseCommand(
+                await mediator.Send(new CreateRiskCaseCommand(
                     vessel.Id,
                     RiskCaseType.SanctionsMatch,
                     RiskSeverity.Critical,
                     90,
-                    [$"Vessel name matched watchlist entry '{result.MatchedEntity}' with {result.Confidence:P0} confidence"]);
-
-                var riskCase = await mediator.Send(command, cancellationToken);
-
-                logger.LogWarning(
-                    "Created SanctionsMatch risk case {RiskCaseId} for vessel {VesselId}: {MatchedEntity}",
-                    riskCase.Id,
-                    vessel.Id,
-                    result.MatchedEntity);
+                    [$"Vessel name matched watchlist entry '{result.MatchedEntity}' with {result.Confidence:P0} confidence"],
+                    DetectionSource.SanctionsVendor), cancellationToken);
             }
 
             vessel.MarkScreened();
             await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            screened++;
         }
+
+        return screened;
     }
 }

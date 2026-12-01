@@ -1,52 +1,80 @@
 @page "{id:guid}"
 @model HarborShield.Api.Pages.RiskCases.DetailsModel
+@{
+    var c = Model.RiskCase;
+    ViewData["Title"] = $"HarborShield · {c.CaseType}";
+    var trackJson = System.Text.Json.JsonSerializer.Serialize(Model.Track.Points.Select(p => new[] { p.Longitude, p.Latitude, p.SpeedKnots }));
+}
 
-<a class="back-link" href="/">← Back to dashboard</a>
+<a class="back" href="/">← Back to chart</a>
 
-<div class="panel">
-    <h2>
-        @Model.RiskCase.CaseType
-        <span class="badge severity-@Model.RiskCase.Severity">@Model.RiskCase.Severity</span>
-        <span class="badge status-@Model.RiskCase.Status">@Model.RiskCase.Status</span>
-    </h2>
-
-    <table>
-        <tbody>
-            <tr><th style="width:180px;">Vessel</th><td>@Model.Vessel.Name (IMO @Model.Vessel.ImoNumber, @Model.Vessel.FlagCountry)</td></tr>
-            <tr><th>Risk score</th><td>@Model.RiskCase.RiskScore / 100</td></tr>
-            <tr><th>Created</th><td>@Model.RiskCase.CreatedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")</td></tr>
-            @if (Model.RiskCase.ResolvedAt is not null)
+<div class="sheet">
+    <section>
+        <h2>@System.Text.RegularExpressions.Regex.Replace(c.CaseType, "(?<=[a-z])([A-Z])", " $1") <span class="sev sev-@c.Severity">@c.Severity</span></h2>
+        <dl class="kv">
+            <dt>Vessel</dt><dd>@Model.Vessel.Name</dd>
+            <dt>MMSI / IMO</dt><dd>@(Model.Vessel.Mmsi?.ToString() ?? "n/a") / @Model.Vessel.ImoNumber</dd>
+            <dt>Declared type</dt><dd>@(Model.Vessel.DeclaredType ?? "not declared")</dd>
+            <dt>Flag</dt><dd>@Model.Vessel.FlagCountry</dd>
+            <dt>Risk score</dt><dd>@c.RiskScore / 100</dd>
+            <dt>Raised by</dt><dd><span class="src src-@c.Source">@c.Source</span>@(c.ModelVersion is null ? "" : $" · {c.ModelVersion}")</dd>
+            <dt>Status</dt><dd>@c.Status</dd>
+            <dt>Opened</dt><dd>@c.CreatedAt.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+            @if (c.ResolvedAt is not null)
             {
-                <tr><th>Resolved</th><td>@Model.RiskCase.ResolvedAt.Value.ToString("yyyy-MM-dd HH:mm 'UTC'")</td></tr>
-                <tr><th>Resolution notes</th><td>@Model.RiskCase.ResolutionNotes</td></tr>
+                <dt>Resolved</dt><dd>@c.ResolvedAt.Value.ToString("yyyy-MM-dd HH:mm") UTC</dd>
+                <dt>Notes</dt><dd>@c.ResolutionNotes</dd>
             }
-        </tbody>
-    </table>
+        </dl>
 
-    <h3>Why it was flagged (rule-based reasons)</h3>
-    <ul>
-        @foreach (var reason in Model.RiskCase.Reasons)
+        @if (Model.PlainReasons.Count > 0)
         {
-            <li>@reason</li>
+            <h3>Findings</h3>
+            <ul class="reasons">
+                @foreach (var reason in Model.PlainReasons)
+                {
+                    <li>@reason</li>
+                }
+            </ul>
         }
-    </ul>
+
+        @if (Model.Contributions.Count > 0)
+        {
+            <h3>What moved the score</h3>
+            <div class="contrib">
+                @foreach (var (feature, value, share) in Model.Contributions)
+                {
+                    <span>@feature</span>
+                    <span><span class="bar" style="display:block;width:@((share * 100).ToString("0"))%"></span></span>
+                    <span class="val">@value</span>
+                }
+            </div>
+        }
+    </section>
+
+    <section>
+        <h2>Track, last @Model.Track.Points.Count fixes</h2>
+        <div class="mini-chart" id="mini-chart" data-track='@Html.Raw(trackJson)'></div>
+    </section>
+
+    <section class="wide">
+        <h2>Analyst log</h2>
+        @if (!string.IsNullOrWhiteSpace(c.CachedExplanation))
+        {
+            <p class="logbook">@c.CachedExplanation</p>
+        }
+        else
+        {
+            <p class="prose">No narrative yet. Generating one retrieves similar past cases from pgvector and runs a small local model on CPU; the first call takes a few seconds and the result is cached.</p>
+            <form method="post" asp-page-handler="Explain">
+                <button type="submit" class="btn">Write narrative</button>
+            </form>
+        }
+    </section>
 </div>
 
-<div class="panel">
-    <h2>AI Risk Copilot explanation</h2>
-    @if (!string.IsNullOrWhiteSpace(Model.RiskCase.CachedExplanation))
-    {
-        <div class="explanation-box">@Model.RiskCase.CachedExplanation</div>
-        <p class="muted">Generated locally by the Risk Copilot (retrieval over similar historical cases + a local LLM, no external API calls).</p>
-    }
-    else
-    {
-        <p class="muted">
-            No explanation generated yet. Generating one runs local LLM inference and can take
-            10-30 seconds on first request - the result is cached afterwards.
-        </p>
-        <form method="post" asp-page-handler="Explain">
-            <button type="submit" class="btn">Generate AI explanation</button>
-        </form>
-    }
-</div>
+@section Scripts {
+    <script src="~/lib/d3.v7.9.0.min.js"></script>
+    <script src="~/lib/topojson-client.v3.1.0.min.js"></script>
+    <script src="~/js/minichart.js" asp-append-version="true"></script>
+}

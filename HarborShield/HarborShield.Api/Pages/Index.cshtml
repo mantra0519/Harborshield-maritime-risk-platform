@@ -1,82 +1,68 @@
 @page
 @model IndexModel
+@{
+    ViewData["Title"] = "HarborShield · Chart";
+    var stats = Model.Chart.Stats;
+}
 
-<div class="panel">
-    <h2>What this is</h2>
-    <p>
-        HarborShield ingests vessel position/cargo data, flags anomalies (route deviation, restricted-zone
-        entry, tracking gaps), screens vessels against a sanctions vendor, and generates a plain-language
-        explanation of each risk case using a locally-hosted LLM (no external API calls). The data below
-        is real - stored in Postgres and served through the same CQRS/Mediator application layer the JSON
-        API uses.
-    </p>
-    <div class="tag-row">
-        <span class="tag">.NET 10</span>
-        <span class="tag">PostgreSQL + PostGIS + pgvector</span>
-        <span class="tag">Local RAG (LLamaSharp)</span>
-        <span class="tag">Polly resilience</span>
-        <span class="tag">API key auth</span>
-        <span class="tag">Rate limiting</span>
+<dl class="legend-strip">
+    <div><dt>Vessels tracked</dt><dd>@stats.Vessels</dd></div>
+    <div><dt>Positions, last 24 h</dt><dd>@stats.PositionsLast24H.ToString("N0")</dd></div>
+    <div><dt>Open notices</dt><dd>@stats.OpenCases</dd></div>
+    <div>
+        <dt>Raised by</dt>
+        <dd>
+            @stats.OpenBySource.GetValueOrDefault("Model")<small>model</small>
+            @stats.OpenBySource.GetValueOrDefault("Rule")<small>rules</small>
+            @stats.OpenBySource.GetValueOrDefault("SanctionsVendor")<small>screening</small>
+        </dd>
     </div>
-    <p class="muted">
-        Full JSON API docs: <a href="/scalar">/scalar</a> (interactive, requires an
-        <code>X-Api-Key</code> header for write operations - see the README for the demo key).
-    </p>
+</dl>
+
+<div class="chart-layout">
+    <div class="chart-frame" id="chart" data-endpoint="/?handler=Data">
+        <div class="chart-tooltip" id="chart-tip"></div>
+        <div class="chart-scale" id="chart-scale"></div>
+    </div>
+
+    <aside class="notices" aria-label="Notices to mariners">
+        <header>
+            <h2>Notices to Mariners</h2>
+            <span>newest first</span>
+        </header>
+        @if (Model.Chart.Cases.Count == 0)
+        {
+            <p class="empty">No open notices. Replay tracks with <code>hsml replay</code> to populate the chart.</p>
+        }
+        else
+        {
+            <ol>
+                @foreach (var (c, i) in Model.Chart.Cases.Select((c, i) => (c, i)))
+                {
+                    <li class="notice" data-vessel="@c.VesselId">
+                        <div class="notice__no">@((i + 1).ToString("D3"))</div>
+                        <div>
+                            <div class="notice__title">
+                                <a asp-page="/RiskCases/Details" asp-route-id="@c.Id">@SplitWords(c.CaseType)</a>
+                                <span class="sev sev-@c.Severity">@c.Severity</span>
+                            </div>
+                            <div class="notice__body">@c.VesselName: @c.Headline</div>
+                            <div class="notice__meta"><span class="src src-@c.Source">@c.Source</span> · score @c.RiskScore · @c.CreatedAt.ToString("dd MMM HH:mm") UTC</div>
+                        </div>
+                    </li>
+                }
+            </ol>
+        }
+    </aside>
 </div>
 
-<div class="panel">
-    <h2>Vessels (@Model.Vessels.Count)</h2>
-    @if (Model.Vessels.Count == 0)
-    {
-        <p class="empty-state">No vessels yet.</p>
-    }
-    else
-    {
-        <table>
-            <thead>
-                <tr><th>Name</th><th>IMO</th><th>Flag</th><th>Registered</th></tr>
-            </thead>
-            <tbody>
-                @foreach (var vessel in Model.Vessels)
-                {
-                    <tr>
-                        <td>@vessel.Name</td>
-                        <td>@vessel.ImoNumber</td>
-                        <td>@vessel.FlagCountry</td>
-                        <td class="muted">@vessel.CreatedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-</div>
+@section Scripts {
+    <script src="~/lib/d3.v7.9.0.min.js"></script>
+    <script src="~/lib/topojson-client.v3.1.0.min.js"></script>
+    <script src="~/js/chart.js" asp-append-version="true"></script>
+}
 
-<div class="panel">
-    <h2>Risk cases (@Model.RiskCases.Count)</h2>
-    @if (Model.RiskCases.Count == 0)
-    {
-        <p class="empty-state">No risk cases yet - report a vessel position through the API to trigger anomaly detection.</p>
-    }
-    else
-    {
-        <table>
-            <thead>
-                <tr><th>Vessel</th><th>Type</th><th>Severity</th><th>Score</th><th>Status</th><th>Created</th><th></th></tr>
-            </thead>
-            <tbody>
-                @foreach (var riskCase in Model.RiskCases)
-                {
-                    <tr>
-                        <td>@(Model.VesselNames.GetValueOrDefault(riskCase.VesselId, "Unknown"))</td>
-                        <td>@riskCase.CaseType</td>
-                        <td><span class="badge severity-@riskCase.Severity">@riskCase.Severity</span></td>
-                        <td>@riskCase.RiskScore</td>
-                        <td><span class="badge status-@riskCase.Status">@riskCase.Status</span></td>
-                        <td class="muted">@riskCase.CreatedAt.ToString("yyyy-MM-dd HH:mm 'UTC'")</td>
-                        <td><a asp-page="/RiskCases/Details" asp-route-id="@riskCase.Id">View →</a></td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-</div>
+@functions {
+    private static string SplitWords(string pascal) =>
+        System.Text.RegularExpressions.Regex.Replace(pascal, "(?<=[a-z])([A-Z])", " $1");
+}

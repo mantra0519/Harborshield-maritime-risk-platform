@@ -8,6 +8,8 @@ public class RiskCase
     public RiskSeverity Severity { get; private set; }
     public int RiskScore { get; private set; }
     public RiskCaseStatus Status { get; private set; }
+    public DetectionSource Source { get; private set; }
+    public string? ModelVersion { get; private set; }
     public List<string> Reasons { get; private set; } = new();
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? ResolvedAt { get; private set; }
@@ -24,7 +26,9 @@ public class RiskCase
         RiskCaseType caseType,
         RiskSeverity severity,
         int riskScore,
-        IEnumerable<string> reasons)
+        IEnumerable<string> reasons,
+        DetectionSource source = DetectionSource.Rule,
+        string? modelVersion = null)
     {
         if (riskScore is < 0 or > 100)
             throw new ArgumentOutOfRangeException(nameof(riskScore), "Risk score must be between 0 and 100.");
@@ -37,6 +41,8 @@ public class RiskCase
             Severity = severity,
             RiskScore = riskScore,
             Status = RiskCaseStatus.Open,
+            Source = source,
+            ModelVersion = modelVersion,
             Reasons = reasons.ToList(),
             CreatedAt = DateTimeOffset.UtcNow
         };
