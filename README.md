@@ -6,7 +6,7 @@ Detects suspicious ship movement in real AIS data with hard rules and a trained 
 
 ![The chart: replayed vessels, restricted areas and open notices](docs/images/chart.png)
 
-**Live:** http://3.139.112.141/ · API docs at `/scalar` · model report at `/Model`
+**Live:** https://3-150-185-175.sslip.io/ · [API docs](https://3-150-185-175.sslip.io/scalar) · [model report](https://3-150-185-175.sslip.io/Model)
 
 ## At a glance
 
