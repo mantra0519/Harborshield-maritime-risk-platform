@@ -17,6 +17,7 @@ COPY ["HarborShield.ServiceDefaults/HarborShield.ServiceDefaults.csproj", "Harbo
 RUN dotnet restore "HarborShield.Api/HarborShield.Api.csproj" -r linux-x64
 COPY . .
 RUN dotnet publish "HarborShield.Api/HarborShield.Api.csproj" -c $BUILD_CONFIGURATION -r linux-x64 --self-contained false --no-restore -o /app/publish /p:UseAppHost=false
+RUN find /app/publish/runtimes -mindepth 1 -maxdepth 1 ! -name linux-x64 -exec rm -rf {} +
 
 FROM base AS final
 WORKDIR /app
