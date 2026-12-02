@@ -2,7 +2,7 @@
 @model HarborShield.Api.Pages.RiskCases.DetailsModel
 @{
     var c = Model.RiskCase;
-    ViewData["Title"] = $"HarborShield · {c.CaseType}";
+    ViewData["Title"] = $"HarborShield · {CaseLabels.For(c.CaseType)}";
     var trackJson = System.Text.Json.JsonSerializer.Serialize(Model.Track.Points.Select(p => new[] { p.Longitude, p.Latitude, p.SpeedKnots }));
 }
 
@@ -10,7 +10,7 @@
 
 <div class="sheet">
     <section>
-        <h2>@System.Text.RegularExpressions.Regex.Replace(c.CaseType, "(?<=[a-z])([A-Z])", " $1") <span class="sev sev-@c.Severity">@c.Severity</span></h2>
+        <h2>@CaseLabels.For(c.CaseType) <span class="sev sev-@c.Severity">@c.Severity</span></h2>
         <dl class="kv">
             <dt>Vessel</dt><dd>@Model.Vessel.Name</dd>
             <dt>MMSI / IMO</dt><dd>@(Model.Vessel.Mmsi?.ToString() ?? "n/a") / @Model.Vessel.ImoNumber</dd>

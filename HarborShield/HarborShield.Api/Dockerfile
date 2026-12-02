@@ -14,16 +14,11 @@ COPY ["HarborShield.Infrastructure/HarborShield.Infrastructure.csproj", "HarborS
 COPY ["HarborShield.RiskCopilot/HarborShield.RiskCopilot.csproj", "HarborShield.RiskCopilot/"]
 COPY ["HarborShield.Contracts/HarborShield.Contracts.csproj", "HarborShield.Contracts/"]
 COPY ["HarborShield.ServiceDefaults/HarborShield.ServiceDefaults.csproj", "HarborShield.ServiceDefaults/"]
-RUN dotnet restore "HarborShield.Api/HarborShield.Api.csproj"
+RUN dotnet restore "HarborShield.Api/HarborShield.Api.csproj" -r linux-x64
 COPY . .
-WORKDIR "/src/HarborShield.Api"
-RUN dotnet build "HarborShield.Api.csproj" -c $BUILD_CONFIGURATION -o /app/build
-
-FROM build AS publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "HarborShield.Api.csproj" -c $BUILD_CONFIGURATION -o /app/publish -r linux-x64 --self-contained false /p:UseAppHost=false
+RUN dotnet publish "HarborShield.Api/HarborShield.Api.csproj" -c $BUILD_CONFIGURATION -r linux-x64 --self-contained false --no-restore -o /app/publish /p:UseAppHost=false
 
 FROM base AS final
 WORKDIR /app
-COPY --from=publish /app/publish .
+COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "HarborShield.Api.dll"]

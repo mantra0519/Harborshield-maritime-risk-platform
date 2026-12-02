@@ -1,10 +1,19 @@
 # HarborShield
 
+Detects suspicious ship movement in real AIS data with hard rules and a trained model, and measures how well it does.
+
 [![CI/CD](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mantra0519/Harborshield-maritime-risk-platform/actions/workflows/ci.yml)
 
-Vessel-behaviour risk monitoring on real AIS data. Positions stream in through an idempotent API, rule checks and a learned track model score every vessel, and analysts get a chart of open notices, each with the evidence behind it. A small local LLM writes case narratives, and an MCP endpoint lets an AI assistant investigate cases with the same permissions as the API.
+![The chart: replayed vessels, restricted areas and open notices](docs/images/chart.png)
 
 **Live:** http://3.139.112.141/ · API docs at `/scalar` · model report at `/Model`
+
+## At a glance
+
+* **What it does.** Ships report their position over AIS, an unauthenticated radio broadcast that is easy to switch off or fake. HarborShield ingests those reports through an idempotent API, scores every vessel with physical rules and a PyTorch model served from ONNX, and opens a case with the evidence when the movement looks wrong. An MCP endpoint lets an AI assistant investigate cases with the same permissions as the API.
+* **How well.** On held-out vessels, rules alone catch 67% of injected tampering; rules plus the model catch 92% at a 3% false-alarm rate. End to end through the running system, 13 of 15 tampered vessels raised a case and 6 of 45 clean vessels were flagged.
+* **How it is built.** A .NET 10 API and workers on Postgres (queues, transactional outbox, idempotency), a Python model service, Docker Compose behind Caddy on AWS, and a CI pipeline that blocks merges on any failing job.
+* **What broke.** Six bugs found while building and running it, what exposed each one, and what changed. See [What went wrong](#what-went-wrong-and-what-it-changed).
 
 ## Problem
 
@@ -39,6 +48,19 @@ The two are complementary. Rules are near-perfect on jumps and long gaps and bli
 The simpler model won. Cargo ships and tankers are the main confusion; they genuinely move alike, which is why identity-mismatch notices are only raised above 80% confidence and only while a vessel is underway.
 
 Figures, the full metric file and live drift are on the `/Model` page and in [`ml/reports`](ml/reports).
+
+### End to end through the running system
+
+The offline numbers score windows. This scores vessels after the whole path: API, queue, worker, rules, model service and case coalescing. 60 held-out vessels were replayed, 15 of them with one injected tampering, and every open case was compared with what was injected (`hsml replay-eval`).
+
+| Raised a case | Tampered vessels (15) | Clean vessels (45) |
+|---|---|---|
+| Any movement case | **13** (87%) | **6** (13%) |
+| Rule: speed mismatch | 8 | 3 |
+| Rule: tracking gap | 4 | 0 |
+| Model: behavioural anomaly | 7 | 3 |
+
+By tampering type: position jump 2/2, erratic course 3/3, speed spoof 4/4, dark gap 4/6. The two misses are short dark gaps, the same weakness as offline. The clean-vessel rate is per vessel across 32 reports, so it is higher than the 2% per-window budget. 60 vessels is a small sample, so read these as a sanity check of the deployed path rather than a second benchmark. Two identity-mismatch cases on clean vessels are not counted, because the replay has no ground truth for vessel type.
 
 ### What went wrong, and what it changed
 
@@ -101,6 +123,12 @@ The UI is at http://localhost (through Caddy). To load real tracks (a sample of 
 
 ```bash
 docker compose exec ml hsml replay --api http://api:8080 --vessels 60
+```
+
+Then score what the system raised against what was injected:
+
+```bash
+docker compose exec ml hsml replay-eval --api http://api:8080 --vessels 60
 ```
 
 Reproducing the models (downloads about 900 MB of NOAA data):

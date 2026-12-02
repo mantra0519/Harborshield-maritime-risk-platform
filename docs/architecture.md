@@ -184,6 +184,7 @@ The Api exposes `/mcp` (streamable HTTP, stateless, behind the same API-key auth
 | Customer endpoint down for hours | Exponential backoff up to 1 h, dead-letter after 8 attempts, manual replay |
 | Client retries a POST | Idempotent replay; no duplicate positions |
 | Notification connection drops | Listener reconnects with backoff; workers fall back to a 30 s poll |
+| API container restarts (deploy, crash) | Caddy holds and retries requests for up to 20 s and probes `/alive` every 5 s; a restart test returned 30 of 30 requests with 200 and none over 1 s |
 | Deploy produces an unhealthy API | `deploy.sh` polls `/health` through Caddy for 150 s, then redeploys the previous image tag and fails the pipeline |
 | Base image or apt repository retired | `images` builds every Dockerfile on each PR, so the break shows up before merge; Dependabot proposes base image updates weekly |
 
@@ -195,16 +196,18 @@ flowchart LR
     pr --> integ[Integration tests on Testcontainers Postgres]
     pr --> ml[ML ruff and pytest]
     pr --> cfg[Compose config and shellcheck]
-    dotnet & integ & ml & cfg --> images[Build api, worker, ml, postgres images]
-    images --> gate{CI passed}
+    pr --> images[Build api, worker, ml, postgres images]
+    dotnet & integ & ml & cfg & images --> gate{CI passed}
     gate -->|required check| merge[Merge to main]
-    merge --> push[Same pipeline, images pushed to GHCR as sha and latest]
+    merge --> push[Same pipeline, images pushed to GHCR by commit sha]
+    push --> promote[Retag the tested sha as latest]
     push --> deploy[Deploy job, production environment]
     deploy --> ec2[EC2: pull sha images, compose up, health check, roll back on failure]
 ```
 
 * `main` is protected by a ruleset that requires the single `CI passed` check. That job depends on every other job and fails unless all of them succeeded, so adding a job never needs a settings change, and a skipped or cancelled job cannot let a merge through.
 * Pull requests build every image without pushing it. A Dockerfile that no longer builds fails the PR, not the deploy.
+* Image builds run in parallel with the tests instead of after them, so a run takes as long as its slowest job rather than the sum of tests and builds. On `main` images are pushed only under the commit SHA; `latest` is moved to that SHA by a registry-side retag after `CI passed`, so a failing commit can never become `latest`.
 * The server never builds. It pulls the images tagged with the commit SHA that passed CI, so production runs exactly what was tested, and a t3.small does not have to compile .NET.
 * Deploy runs only when the `DEPLOY_HOST` repository variable is set, behind the `production` environment, and one at a time. `scripts/deploy.sh` records the last good SHA and rolls back to it if the API does not report healthy.
 * Rollback is image-only. The Worker applies EF migrations at startup, so a migration that is not backward compatible would survive a rollback. Migrations have to stay additive (expand, then contract in a later release).

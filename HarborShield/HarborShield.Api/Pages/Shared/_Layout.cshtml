@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>@(ViewData["Title"] ?? "HarborShield")</title>
+    <meta name="description" content="Vessel risk monitoring on real AIS data: rules and a trained track model score every position report, with measured precision and recall." />
+    <link rel="icon" href="~/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     @await RenderSectionAsync("Head", required: false)
 </head>
@@ -13,13 +15,14 @@
             <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" /><path d="M20 4 L23 20 L20 36 L17 20 Z" /><path d="M4 20 L20 17 L36 20 L20 23 Z" class="minor" /></svg>
         </a>
         <div class="cartouche__title">
-            <span class="cartouche__kicker">Maritime risk chart</span>
+            <span class="cartouche__kicker">Vessel risk monitoring</span>
             <span class="cartouche__name">HarborShield</span>
         </div>
         <nav class="cartouche__nav">
             <a href="/" class="@(ViewContext.RouteData.Values["page"]?.ToString() == "/Index" ? "is-active" : "")">Chart</a>
-            <a href="/Model" class="@(ViewContext.RouteData.Values["page"]?.ToString() == "/Model" ? "is-active" : "")">Model log</a>
+            <a href="/Model" class="@(ViewContext.RouteData.Values["page"]?.ToString() == "/Model" ? "is-active" : "")">Model</a>
             <a href="/scalar">API</a>
+            <a href="https://github.com/mantra0519/Harborshield-maritime-risk-platform">Code</a>
         </nav>
     </header>
     <main>
