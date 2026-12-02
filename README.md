@@ -15,6 +15,34 @@ Detects suspicious ship movement in real AIS data with hard rules and a trained 
 * **How it is built.** A .NET 10 API and workers on Postgres (queues, transactional outbox, idempotency), a Python model service, Docker Compose behind Caddy on AWS, and a CI pipeline that blocks merges on any failing job.
 * **What broke.** Six bugs found while building and running it, what exposed each one, and what changed. See [What went wrong](#what-went-wrong-and-what-it-changed).
 
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph ingest ["Ingest"]
+        direction TB
+        ais["AIS position report"] --> api["API, idempotent POST"]
+        api --> db[("Postgres queue")]
+    end
+    subgraph score ["Score"]
+        direction LR
+        worker["Worker"] --> rules["Rules<br/>gaps, speed, zones"]
+        worker --> model["Track model<br/>32 five-minute fixes"]
+    end
+    subgraph act ["Act"]
+        direction TB
+        case["Case with evidence"] --> out["Chart UI<br/>Signed webhooks<br/>MCP tools"]
+    end
+    ingest -->|"pg_notify"| score
+    score --> act
+```
+
+Every position report is checked by rules (a tracking gap, a speed the positions cannot explain, entering a restricted area) and, once the vessel has 32 five-minute fixes in its current voyage, by the track model. Either one can open a case. A case records who raised it, the score against the threshold and the features that moved it, so an analyst can see why without trusting a black box.
+
+![A case raised by the model: score against threshold, the features behind it, and the track](docs/images/case.png)
+
+*A case raised by the model on a vessel whose course was tampered with in the replay. The bars are the features that contributed most to the score; the track shows the erratic section.*
+
 ## Problem
 
 AIS is the only near-real-time picture of who is where at sea, and it is an unauthenticated radio broadcast. Ships switch transponders off, report positions they are not at, report speeds that do not match their movement, and declare themselves as one type of vessel while operating as another.
@@ -29,6 +57,27 @@ Hand-written rules catch the physically impossible cases well. They miss anythin
 4. **Models.** Anomaly detection compares the existing rules, an IsolationForest and a PyTorch autoencoder. Vessel type from movement alone compares gradient boosting on features against a bidirectional GRU on raw sequences. Selection is automatic on validation metrics.
 5. **Shipping.** Every model is exported to ONNX and evaluated *from the exported file*, with a recorded parity check against the framework output (max difference 5e-6). The serving container has onnxruntime, numpy and FastAPI only.
 
+```mermaid
+flowchart LR
+    subgraph data ["Data"]
+        direction TB
+        raw["NOAA AIS, 23.8M reports"] --> clean["Clean: MMSI, sentinels,<br/>duplicates"]
+        clean --> win["5-minute fixes, voyages,<br/>266,553 windows"]
+    end
+    subgraph models ["Models"]
+        direction TB
+        feat["17 track features"] --> train["Autoencoder,<br/>IsolationForest,<br/>boosting, bi-GRU"]
+        train --> onnx["ONNX export<br/>+ parity check"]
+    end
+    subgraph use ["Measure and serve"]
+        direction TB
+        inject["Inject tampering<br/>into held-out vessels"] --> eval["Score at a 2%<br/>false-alarm budget"]
+        eval ~~~ serve["Serve with FastAPI<br/>+ onnxruntime"]
+    end
+    data --> models
+    models --> use
+```
+
 ## Results (held-out vessels)
 
 | Detector | Precision | Recall | False alarms | Jump | Dark gap | Speed spoof | Erratic |
@@ -38,6 +87,11 @@ Hand-written rules catch the physically impossible cases well. They miss anythin
 | Autoencoder (shipped) | 0.82 | 0.78 | 1.9% | 0.94 | 0.19 | 1.00 | 0.99 |
 | **Rules + autoencoder (production)** | 0.78 | **0.92** | 3.0% | 1.00 | 0.68 | 1.00 | 1.00 |
 
+<p>
+  <img src="ml/reports/figures/anomaly_pr_curves.png" width="49%" alt="Precision-recall curves on held-out vessels" />
+  <img src="ml/reports/figures/anomaly_recall_by_type.png" width="49%" alt="Recall by tampering type for rules, IsolationForest and autoencoder" />
+</p>
+
 The two are complementary. Rules are near-perfect on jumps and long gaps and blind to speed spoofing; the model is the reverse. Running both lifts recall from 0.67 to 0.92 for 1.2 extra points of false alarms. Neither is good at *short* dark gaps (under the 4-hour rule threshold); that is the next thing to work on.
 
 | Vessel type from movement | Macro F1 | Vessel-level F1 | Accuracy when confidence ≥ 0.8 |
@@ -45,9 +99,13 @@ The two are complementary. Rules are near-perfect on jumps and long gaps and bli
 | Gradient boosting, 17 features (shipped) | 0.64 | 0.66 | 0.91 on 43% of windows |
 | Bi-GRU on raw sequence | 0.60 | 0.65 | 0.94 on 25% of windows |
 
+<img src="ml/reports/figures/vessel_type_confusion.png" width="49%" align="right" alt="Confusion matrix for vessel type from movement" />
+
 The simpler model won. Cargo ships and tankers are the main confusion; they genuinely move alike, which is why identity-mismatch notices are only raised above 80% confidence and only while a vessel is underway.
 
-Figures, the full metric file and live drift are on the `/Model` page and in [`ml/reports`](ml/reports).
+The same tables, figures and live drift are served by the running system on the `/Model` page ([screenshot](docs/images/model.png)), and the full metric file is in [`ml/reports`](ml/reports).
+
+<br clear="right" />
 
 ### End to end through the running system
 
@@ -75,12 +133,17 @@ By tampering type: position jump 2/2, erratic course 3/3, speed spoof 4/4, dark 
 
 Detail, sequence diagrams, failure modes and decision records: **[docs/architecture.md](docs/architecture.md)**.
 
-```
-clients ─► Caddy ─► Api (.NET 10) ──────────────┐
-                     │  REST · chart UI · /mcp   │
-                     ▼                           ▼
-               PostgreSQL 16  ◄──NOTIFY──  Worker (.NET 10) ──► Track model (FastAPI + ONNX)
-          PostGIS · pgvector              queue consumers   ──► sanctions vendor, webhooks
+```mermaid
+flowchart TB
+    client["Users, API clients,<br/>AI assistants"] --> caddy["Caddy: TLS, retries"]
+    caddy --> api["API: REST, chart UI, /mcp"]
+    api <--> pg[("PostgreSQL 16<br/>PostGIS, pgvector")]
+    pg -->|"NOTIFY"| worker["Worker: queue consumers"]
+    api --> llm["Local LLM<br/>Qwen 0.5B, bge-small"]
+    worker --> llm
+    worker -->|"2 s timeout,<br/>circuit breaker"| ml["Track model service<br/>FastAPI + onnxruntime"]
+    worker --> vendor["Sanctions vendor"]
+    worker --> hooks["Customer webhooks"]
 ```
 
 * **Queues in Postgres.** Workers claim rows with `FOR UPDATE SKIP LOCKED` inside a transaction, so a crash rolls back cleanly and replicas never collide. Insert triggers send `pg_notify`, so work starts in milliseconds without polling.
