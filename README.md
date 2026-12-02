@@ -12,7 +12,7 @@ Detects suspicious ship movement in real AIS data with hard rules and a trained 
 
 * **What it does.** Ships report their position over AIS, an unauthenticated radio broadcast that is easy to switch off or fake. HarborShield ingests those reports through an idempotent API, scores every vessel with physical rules and a PyTorch model served from ONNX, and opens a case with the evidence when the movement looks wrong. An MCP endpoint lets an AI assistant investigate cases with the same permissions as the API.
 * **How well.** On held-out vessels, rules alone catch 67% of injected tampering; rules plus the model catch 92% at a 3% false-alarm rate. End to end through the running system, 13 of 15 tampered vessels raised a case and 6 of 45 clean vessels were flagged.
-* **How it is built.** A .NET 10 API and workers on Postgres (queues, transactional outbox, idempotency), a Python model service, Docker Compose behind Caddy on AWS, and a CI pipeline that blocks merges on any failing job.
+* **How it is built.** A .NET 10 API and workers on Postgres (queues, transactional outbox, idempotency), a Python model service, Docker Compose behind Caddy on one EC2 host defined in CloudFormation (see [AWS](docs/aws.md)), and a CI pipeline that blocks merges on any failing job and deploys through SSM.
 * **What broke.** Six bugs found while building and running it, what exposed each one, and what changed. See [What went wrong](#what-went-wrong-and-what-it-changed).
 
 ## How it works
