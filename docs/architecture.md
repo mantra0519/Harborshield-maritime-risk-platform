@@ -79,7 +79,7 @@ sequenceDiagram
     A->>DB: UPDATE idempotency_records (Completed, response)
     A-->>C: 202 Accepted
 
-    W->>DB: BEGIN; SELECT ... FOR UPDATE SKIP LOCKED LIMIT 50
+    W->>DB: BEGIN, then SELECT ... FOR UPDATE SKIP LOCKED LIMIT 50
     loop each claimed position
         W->>DB: previous position for vessel
         W->>W: rules (zones, implied speed, gaps)
@@ -122,12 +122,50 @@ erDiagram
     risk_cases ||--o| risk_case_embeddings : "embedded as"
     webhook_endpoints ||--o{ webhook_deliveries : receives
 
-    vessels { uuid Id PK; text ImoNumber UK; int Mmsi UK; text DeclaredType; timestamptz ScreenedAt }
-    vessel_position_events { uuid Id PK; uuid VesselId FK; geography Position; float SpeedKnots; timestamptz RecordedAt; timestamptz ProcessedAt }
-    risk_cases { uuid Id PK; uuid VesselId FK; text CaseType; text Severity; text Source; text ModelVersion; text_arr Reasons; text Status }
-    risk_case_embeddings { uuid RiskCaseId PK; vector Embedding }
-    webhook_deliveries { uuid Id PK; text Status; int Attempts; timestamptz NextAttemptAt; jsonb PayloadJson }
-    idempotency_records { uuid Id PK; text ClientId; text Key; text RequestHash; text Status; timestamptz ExpiresAt }
+    vessels {
+        uuid Id PK
+        text ImoNumber UK
+        int Mmsi UK
+        text DeclaredType
+        timestamptz ScreenedAt
+    }
+    vessel_position_events {
+        uuid Id PK
+        uuid VesselId FK
+        geography Position
+        float SpeedKnots
+        timestamptz RecordedAt
+        timestamptz ProcessedAt
+    }
+    risk_cases {
+        uuid Id PK
+        uuid VesselId FK
+        text CaseType
+        text Severity
+        text Source
+        text ModelVersion
+        text_arr Reasons
+        text Status
+    }
+    risk_case_embeddings {
+        uuid RiskCaseId PK
+        vector Embedding
+    }
+    webhook_deliveries {
+        uuid Id PK
+        text Status
+        int Attempts
+        timestamptz NextAttemptAt
+        jsonb PayloadJson
+    }
+    idempotency_records {
+        uuid Id PK
+        text ClientId
+        text Key
+        text RequestHash
+        text Status
+        timestamptz ExpiresAt
+    }
 ```
 
 Indexes that matter: GiST on `Position`; `(VesselId, RecordedAt)` for history lookups; a partial index on `webhook_deliveries(NextAttemptAt) WHERE Status = 'Pending'` so the due-work scan stays small as delivered rows pile up; unique `(ClientId, Key)` for idempotency.
@@ -202,12 +240,12 @@ flowchart LR
     merge --> push[Same pipeline, images pushed to GHCR by commit sha]
     push --> promote[Retag the tested sha as latest]
     push --> deploy[Deploy job, production environment]
-    deploy --> ec2[EC2: pull sha images, compose up, health check, roll back on failure]
+    deploy --> ec2[EC2 via SSM: pull sha images, compose up, health check, roll back on failure]
 ```
 
 * `main` is protected by a ruleset that requires the single `CI passed` check. That job depends on every other job and fails unless all of them succeeded, so adding a job never needs a settings change, and a skipped or cancelled job cannot let a merge through.
 * Pull requests build every image without pushing it. A Dockerfile that no longer builds fails the PR, not the deploy.
 * Image builds run in parallel with the tests instead of after them, so a run takes as long as its slowest job rather than the sum of tests and builds. On `main` images are pushed only under the commit SHA; `latest` is moved to that SHA by a registry-side retag after `CI passed`, so a failing commit can never become `latest`.
 * The server never builds. It pulls the images tagged with the commit SHA that passed CI, so production runs exactly what was tested, and a t3.small does not have to compile .NET.
-* Deploy runs only when the `DEPLOY_HOST` repository variable is set, behind the `production` environment, and one at a time. `scripts/deploy.sh` records the last good SHA and rolls back to it if the API does not report healthy.
+* Deploy runs only when the `AWS_DEPLOY_ROLE_ARN` repository variable is set, behind the `production` environment, and one at a time. The job assumes an IAM role through GitHub OIDC and runs the deploy with SSM Run Command, so no AWS keys or SSH keys are stored and the host has no port 22 open (see [AWS](aws.md)). `scripts/deploy.sh` records the last good SHA and rolls back to it if the API does not report healthy.
 * Rollback is image-only. The Worker applies EF migrations at startup, so a migration that is not backward compatible would survive a rollback. Migrations have to stay additive (expand, then contract in a later release).
